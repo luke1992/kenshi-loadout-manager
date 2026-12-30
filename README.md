@@ -11,10 +11,10 @@ Open it with **Ctrl+L** or the **GEAR** button. It needs the Meitou interface.
 
 ## Install
 
-1. Build it with the .NET 11 SDK: `dotnet build src -c Release`.
-2. Copy `mod/LoadoutManager` into Kenshi's `mods` folder and enable it in the launcher.
+1. Download the zip from the [latest release](https://github.com/luke1992/kenshi-loadout-manager/releases/latest).
+2. Extract it into Kenshi's `mods` folder, so that you get `mods/LoadoutManager`, and enable the mod in the launcher.
 
-Made for MeitouClient 0.59.2.
+Made for MeitouClient 0.59.2. To build it yourself: `dotnet build src -c Release` (.NET 11 SDK) puts the DLL into `mod/LoadoutManager`.
 
 ## License
 
