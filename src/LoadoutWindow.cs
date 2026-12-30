@@ -89,7 +89,7 @@ sealed class LoadoutWindow(ModContext context)
         context.Harmony.Patch(draw, new HarmonyMethod(typeof(LoadoutWindow), nameof(TakeCanvas)));
 
         context.MeitouUi.AddPanel(WindowId, new(Text.Of("LOADOUTS"), 1080, 660), (hud, _, r) => Draw(hud, r));
-        context.MeitouUi.AddNavButton(WindowId, Text.Of("Gear"), _ => context.Interface.IsWindowOpen(WindowId), _ => Toggle(),
+        context.MeitouUi.AddFieldAction(WindowId, Text.Of("Gear"), _ => context.Interface.IsWindowOpen(WindowId), _ => Toggle(),
             Text.Of("What each character wears"));
         context.AddKeyAction("toggle", "Loadout Manager", _ => Toggle(), Binding.Of(Key.L).With(KeyModifiers.Ctrl));
     }
