@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <Version>0.1.1</Version>
+    <Version>0.2.0</Version>
     <!-- Weapon numbers, storage reach and the window kit are internal to the game. -->
     <MeitouPublicized>true</MeitouPublicized>
     <!-- The folder that goes into Kenshi's mods folder. -->

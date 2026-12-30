@@ -1,9 +1,11 @@
 using System.Text;
+using Meitou.Data.Gameplay.Bodies;
 using Meitou.Modding;
 using Meitou.Simulation;
 using Meitou.Simulation.Items;
 using Meitou.Simulation.Player;
 using Meitou.Simulation.Population;
+using Meitou.Simulation.Trading;
 
 namespace LoadoutManager;
 
@@ -244,7 +246,7 @@ sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveDat
     #region View
 
     /// <inheritdoc/>
-    public object? Publish(World world) => _loadouts.Count == 0 ? null : _view ??= View(world);
+    public object? Publish(World world) => _view ??= View(world);
 
     LoadoutsView View(World world)
     {
@@ -254,8 +256,53 @@ sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveDat
                 assigned.Add(new(world.Characters.IdOf(slot), wearer.Loadout, wearer.Errand is not null, Wardrobe.Wrong(loadout, cold), wearer.Last));
 
         return new([.. _loadouts.Where(l => l.Key < world.Players.Factions.Count)
-            .Select(l => new FactionView(world.Players.Factions[l.Key].Index, [.. l.Value]))], assigned);
+            .Select(l => new FactionView(world.Players.Factions[l.Key].Index, [.. l.Value]))], assigned, People(world));
     }
+
+    /// <summary>
+    /// The weapon skills, bare hands included.
+    /// </summary>
+    static readonly StatsEnumerated[] s_fighting = [StatsEnumerated.Katanas, StatsEnumerated.Sabres, StatsEnumerated.Hackers, StatsEnumerated.HeavyWeapons,
+        StatsEnumerated.Blunt, StatsEnumerated.Polearms, StatsEnumerated.Crossbows, StatsEnumerated.MartialArts];
+
+    static PersonView[] People(World world)
+    {
+        var people = new List<PersonView>();
+        for (int slot = 0; slot < world.Characters.HighWater; slot++)
+            if (world.Characters.Cold(slot) is { DiedTick: < 0 } cold && world.Players.OfCharacter(cold) is not null) people.Add(PersonOf(world.Characters.IdOf(slot), cold));
+
+        return [.. people];
+    }
+
+    static PersonView PersonOf(CharacterId id, CharacterCold cold)
+    {
+        byte Level(StatsEnumerated stat) => cold.Stats is { } stats ? (byte)Math.Clamp((int)stats[stat], 0, 255) : (byte)0;
+
+        var best = s_fighting.MaxBy(Level);
+        var worn = new List<WornView>();
+        for (int slot = 0; slot < Slots.Count; slot++)
+            if (cold.Inventory?.Items.Find(i => i.Section == Slots.Sections[slot]) is { } item)
+                worn.Add(new((byte)slot, item.Record, item.Level, item.Quality, item.MaterialId, item.CompanyId, item.ColourId, (sbyte)ShopQuality.GradeOf(item.Type, item.Level)));
+
+        return new(id, (byte)best, Level(best), Level(StatsEnumerated.MeleeAttack), Level(StatsEnumerated.MeleeDefence), Level(StatsEnumerated.Strength),
+            Level(StatsEnumerated.Toughness), worn);
+    }
+
+    #endregion
+
+    #region For other mods
+
+    /// <summary>
+    /// The loadouts of the player faction at a place in the roster: each one's id and name, and for every item allowed in a slot the slot, its name,
+    /// the item's record and its lowest and highest quality. Job Manager finds this method by its name and types to offer the production of whole
+    /// sets, so neither changes.
+    /// </summary>
+    public IReadOnlyList<(int Id, string Name, IReadOnlyList<(int Slot, string SlotName, string Record, int Min, int Max)> Items)> SetsOf(int place) =>
+        [.. (_loadouts.GetValueOrDefault(place) ?? []).Select(l => (l.Id, l.Name, ItemsOf(l)))];
+
+    static IReadOnlyList<(int, string, string, int, int)> ItemsOf(Loadout loadout) =>
+        [.. Enumerable.Range(0, Slots.Count).Where(slot => loadout.RuleOf(slot).Mode == SlotMode.Listed)
+            .SelectMany(slot => loadout.RuleOf(slot).Items.Select(i => (slot, Slots.Names[slot], i.Record, (int)i.Min, (int)i.Max)))];
 
     #endregion
 

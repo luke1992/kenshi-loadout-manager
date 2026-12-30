@@ -35,7 +35,6 @@ sealed class LoadoutWindow(ModContext context)
     static readonly ulong LoadoutScrollId = KitMotion.Id(Scope + 3);
     static readonly ulong AllowedScrollId = KitMotion.Id(Scope + 4);
     static readonly ulong ItemScrollId = KitMotion.Id(Scope + 5);
-    static readonly ulong PeopleScrollId = KitMotion.Id(Scope + 6);
 
     static readonly string[] Pages = ["Loadouts", "Characters"];
     static readonly string[] Purposes = ["Protection", "Unarmed"];
@@ -48,6 +47,7 @@ sealed class LoadoutWindow(ModContext context)
     /// </summary>
     static KitCanvas? s_canvas;
 
+    readonly PeoplePage _people = new(context);
     PlayerInterface? _player;
     int _page;
     int _slot;
@@ -136,7 +136,7 @@ sealed class LoadoutWindow(ModContext context)
 
         var body = new UiRect(r.X + pad, r.Y + pad + 36f * s, r.Width - pad * 2, r.Height - pad * 2 - 36f * s);
         if (_page == 0) DrawLoadouts(canvas, loadouts, body, s);
-        else DrawPeople(canvas, loadouts, view, body, s);
+        else _people.Draw(canvas, _player, hud.Snapshot, loadouts, view, body, s, Send);
     }
 
     void Choose(KitCanvas canvas, int loadout)
@@ -166,10 +166,10 @@ sealed class LoadoutWindow(ModContext context)
         float h = 26f * s, gap = 5f * s;
         var well = Well(canvas, Text.Of("Loadouts"), new(r.X, r.Y, r.Width, r.Height - (h + gap) * 2), s);
         if (loadouts.Count == 0) canvas.DrawCenteredText(Text.Of("No loadouts yet"), well, 12f * s, canvas.Tokens.GreyedBright);
-        DrawList(canvas, LoadoutScrollId, well, loadouts.Count, 28f * s, 4f * s, s, (i, row) =>
+        KitParts.DrawList(canvas, LoadoutScrollId, well, loadouts.Count, 28f * s, 4f * s, s, (i, row) =>
         {
             var (clicked, _, _, face, ink) = canvas.ForgedButtonFrame(KitMotion.Id(Scope + 8, loadouts[i].Id.ToString()), row, selected: loadouts[i].Id == _chosen);
-            DrawText(canvas, loadouts[i].Name, face, 8f * s, 12f * s, ink);
+            KitParts.DrawText(canvas, loadouts[i].Name, face, 8f * s, 12f * s, ink);
             if (clicked) Choose(canvas, loadouts[i].Id);
         });
 
@@ -194,7 +194,7 @@ sealed class LoadoutWindow(ModContext context)
         {
             var rule = loadout.RuleOf(slot);
             var (clicked, _, _, face, ink) = canvas.ForgedButtonFrame(KitMotion.Id(Scope + 11, Slots.Sections[slot]), new(r.X, y, r.Width, height), selected: slot == _slot);
-            DrawText(canvas, Slots.Names[slot], new(face.X, face.Y + 3f * s, face.Width, face.Height * 0.5f), 8f * s, 12f * s, ink);
+            KitParts.DrawText(canvas, Slots.Names[slot], new(face.X, face.Y + 3f * s, face.Width, face.Height * 0.5f), 8f * s, 12f * s, ink);
             string says = rule.Mode switch
             {
                 SlotMode.Any => Text.Of("Left as it is"),
@@ -202,7 +202,7 @@ sealed class LoadoutWindow(ModContext context)
                 _ when rule.Items.Count == 0 => Text.Of("Nothing allowed yet"),
                 _ => string.Join(", ", rule.Items.Select(a => NameOf(a.Record))),
             };
-            DrawText(canvas, says, new(face.X, face.Y + face.Height * 0.5f - 2f * s, face.Width - 8f * s, face.Height * 0.5f), 8f * s, 10.5f * s,
+            KitParts.DrawText(canvas, says, new(face.X, face.Y + face.Height * 0.5f - 2f * s, face.Width - 8f * s, face.Height * 0.5f), 8f * s, 10.5f * s,
                 rule.Mode == SlotMode.Any ? canvas.Tokens.GreyedBright : canvas.Tokens.BrassLight);
             if (!clicked) continue;
 
@@ -212,7 +212,7 @@ sealed class LoadoutWindow(ModContext context)
         }
 
         y = r.Y + r.Height - h * 2 - gap * 2;
-        DrawText(canvas, Text.Of("Best for"), new(r.X, y, 62f * s, h), 2f * s, 12f * s, canvas.Tokens.PaperLight);
+        KitParts.DrawText(canvas, Text.Of("Best for"), new(r.X, y, 62f * s, h), 2f * s, 12f * s, canvas.Tokens.PaperLight);
         int purpose = canvas.SegmentedSwitch(KitMotion.Id(Scope + 24), new(r.X + 62f * s, y, r.Width - 62f * s, h), Purposes, (int)loadout.For);
         if (purpose != (int)loadout.For) Send(new EditLoadout(loadout.Id, LoadoutChange.For, Value: purpose));
 
@@ -250,7 +250,7 @@ sealed class LoadoutWindow(ModContext context)
         var well = new UiRect(r.X, r.Y + top, r.Width, half);
         MeitouPanelHelpers.DrawWarmWell(canvas, well, 4f);
         if (rule.Items.Count == 0) canvas.DrawCenteredText(Text.Of("Pick the allowed items below. The best one found is worn"), well, 12f * s, canvas.Tokens.GreyedBright);
-        DrawList(canvas, AllowedScrollId, well, rule.Items.Count, 32f * s, 4f * s, s, (i, row) => DrawAllowed(canvas, loadout, rule.Items[i], row, s));
+        KitParts.DrawList(canvas, AllowedScrollId, well, rule.Items.Count, 32f * s, 4f * s, s, (i, row) => DrawAllowed(canvas, loadout, rule.Items[i], row, s));
 
         DrawItems(canvas, loadout, rule, new(r.X, r.Y + top + half + 10f * s, r.Width, r.Height - top - half - 10f * s), s);
     }
@@ -272,7 +272,7 @@ sealed class LoadoutWindow(ModContext context)
                 Text.Of("Highest quality"), false);
             if (max != 0) Change(LoadoutChange.MaxGrade, max);
             right -= 18f * s;
-            DrawText(canvas, Text.Of("to"), new(right, row.Y, 18f * s, row.Height), 1f * s, 11f * s, canvas.Tokens.GreyedBright);
+            KitParts.DrawText(canvas, Text.Of("to"), new(right, row.Y, 18f * s, row.Height), 1f * s, 11f * s, canvas.Tokens.GreyedBright);
             right -= 135f * s;
             int min = canvas.StepperPill(KitMotion.Id(Scope + 18, item.Record), new(right, y, 132f * s, h), names[item.Min], item.Min > 0, item.Min < item.Max,
                 Text.Of("Lowest quality"), false);
@@ -280,7 +280,7 @@ sealed class LoadoutWindow(ModContext context)
         }
 
         float x = DrawIcon(canvas, item.Record, row, s);
-        DrawText(canvas, NameOf(item.Record), new(x, row.Y, right - 6f * s - x, row.Height), 0, 12f * s, canvas.Tokens.PaperLight);
+        KitParts.DrawText(canvas, NameOf(item.Record), new(x, row.Y, right - 6f * s - x, row.Height), 0, 12f * s, canvas.Tokens.PaperLight);
     }
 
     void DrawItems(KitCanvas canvas, Loadout loadout, SlotRule rule, UiRect r, float s)
@@ -296,71 +296,13 @@ sealed class LoadoutWindow(ModContext context)
         var rows = Wearables[SlotType].Where(w => (!cells || w.Width <= width && w.Height <= height)
             && rule.Items.All(a => a.Record != w.Record) && w.Name.Contains(_itemSearch.Trim(), StringComparison.CurrentCultureIgnoreCase)).ToList();
         if (rows.Count == 0) canvas.DrawCenteredText(Text.Of("No matches"), well, 12f * s, canvas.Tokens.GreyedBright);
-        DrawList(canvas, ItemScrollId, well, rows.Count, 28f * s, 4f * s, s, (i, row) =>
+        KitParts.DrawList(canvas, ItemScrollId, well, rows.Count, 28f * s, 4f * s, s, (i, row) =>
         {
             var (clicked, _, _, face, ink) = canvas.ForgedButtonFrame(KitMotion.Id(Scope + 19, rows[i].Record), row);
             float x = DrawIcon(canvas, rows[i].Record, face, s);
-            DrawText(canvas, rows[i].Name, new(x, face.Y, face.X + face.Width - x, face.Height), 0, 12f * s, ink);
+            KitParts.DrawText(canvas, rows[i].Name, new(x, face.Y, face.X + face.Width - x, face.Height), 0, 12f * s, ink);
             if (clicked) Send(new EditLoadout(loadout.Id, LoadoutChange.Allow, _slot, rows[i].Record));
         });
-    }
-
-    #endregion
-
-    #region Characters
-
-    void DrawPeople(KitCanvas canvas, IReadOnlyList<Loadout> loadouts, LoadoutsView? view, UiRect r, float s)
-    {
-        float h = 26f * s;
-        var people = _hud.Snapshot.Characters.Where(c => c.Faction == _player!.Viewer.Faction).OrderBy(c => c.Name).ThenBy(c => c.Id.Slot).ToArray();
-        var well = Well(canvas, Text.Of("Characters"), new(r.X, r.Y, r.Width, r.Height - h - 8f * s), s);
-        string[] names = [Text.Of("No loadout"), .. loadouts.Select(l => l.Name)];
-        DrawList(canvas, PeopleScrollId, well, people.Length, 34f * s, 4f * s, s, (i, row) =>
-        {
-            var person = people[i];
-            string key = person.Id.Slot.ToString();
-            var has = view?.Assigned.FirstOrDefault(a => a.Character == person.Id);
-            canvas.Renderer.Rect(row, UiTokens.Rgba(38, 32, 26, 0.9f), 3f * s, canvas.Tokens.PlateRimSoft, 1f);
-            float y = row.Y + 5f * s, height = row.Height - 10f * s;
-            DrawText(canvas, person.Name, new(row.X, row.Y, 200f * s, row.Height), 8f * s, 12.5f * s, canvas.Tokens.PaperLight);
-
-            int at = has is null ? -1 : loadouts.ToList().FindIndex(l => l.Id == has.Loadout);
-            canvas.Dropdown(KitMotion.Id(Scope + 20, key), new(row.X + 210f * s, y, 230f * s, height), names, at + 1,
-                pick => Send(new AssignLoadout(person.Id, pick == 0 ? 0 : loadouts[pick - 1].Id)));
-            if (has is null) return;
-
-            var (text, colour) = StateOf(canvas, has);
-            DrawText(canvas, text, new(row.X + 452f * s, row.Y, row.Width - 580f * s, row.Height), 0, 11.5f * s, colour);
-            if (canvas.ForgedButton(KitMotion.Id(Scope + 21, key), new(row.X + row.Width - 115f * s, y, 110f * s, height), has.Busy ? Text.Of("Stop") : Text.Of("Equip now"),
-                selected: has.Busy, fontSize: 11f, uppercase: false)) Send(new EquipLoadout(person.Id, has.Busy));
-        });
-
-        string[] gives = [Text.Of("Give everyone..."), .. names];
-        canvas.Dropdown(KitMotion.Id(Scope + 23), new(r.X + 190f * s, r.Y + r.Height - h, 230f * s, h), gives, 0, pick =>
-        {
-            foreach (var person in pick == 0 ? [] : people) Send(new AssignLoadout(person.Id, pick == 1 ? 0 : loadouts[pick - 2].Id));
-        });
-        if (canvas.ForgedButton(KitMotion.Id(Scope + 22), new(r.X, r.Y + r.Height - h, 180f * s, h), Text.Of("Equip everyone now"), disabled: view is null or { Assigned.Count: 0 },
-            fontSize: 11f, uppercase: false))
-            foreach (var person in people)
-                if (view!.Assigned.Any(a => a.Character == person.Id && !a.Busy)) Send(new EquipLoadout(person.Id, false));
-    }
-
-    static (string Text, Vector4 Colour) StateOf(KitCanvas canvas, AssignedView has)
-    {
-        if (has.Busy) return (Text.Of("Changing gear"), canvas.Tokens.BrassLight);
-        if (has.Wrong == 0) return (Text.Of("Equipped"), canvas.Tokens.Main);
-
-        string slots = string.Join(", ", Enumerable.Range(0, Slots.Count).Where(i => (has.Wrong & 1 << i) != 0).Select(i => Slots.Names[i]));
-
-        return (has.Last switch
-        {
-            Outcome.Stopped => Text.Of("Stopped, still to change: {1}", slots),
-            Outcome.Unable => Text.Of("Could not change now: {1}", slots),
-            Outcome.NoRoom => Text.Of("Cannot take off or store the old gear: {1}", slots),
-            Outcome.Done => Text.Of("Not found: {1}", slots),
-            _ => Text.Of("To change: {1}", slots),
-        }, canvas.Tokens.BadBright);
     }
 
     #endregion
@@ -416,34 +358,6 @@ sealed class LoadoutWindow(ModContext context)
 
         return well;
     }
-
-    /// <summary>
-    /// Draws the rows of a scrolled list that show; one partly out of it takes the pointer only inside.
-    /// </summary>
-    static void DrawList(KitCanvas canvas, ulong scrollId, UiRect well, int count, float height, float gap, float s, Action<int, UiRect> draw)
-    {
-        float pad = 6f * s;
-        var inner = new UiRect(well.X + pad, well.Y + pad, well.Width - pad * 2 - 8f * s, MathF.Max(0, well.Height - pad * 2));
-        float content = count * (height + gap);
-        float scroll = canvas.Input.Scroll(scrollId, well, content, viewHeight: inner.Height, barPadY: 5f * s, barHitW: 14f * s);
-
-        canvas.Renderer.PushClip(inner);
-        bool blocked = canvas.Input.BlockedByWindow;
-        canvas.Input.BlockedByWindow |= !inner.Contains(canvas.Input.Pointer.X, canvas.Input.Pointer.Y);
-        for (int i = 0; i < count; i++)
-        {
-            var row = new UiRect(inner.X, inner.Y + i * (height + gap) - scroll, inner.Width, height);
-            if (row.Y + row.Height >= inner.Y && row.Y <= inner.Y + inner.Height) draw(i, row);
-        }
-
-        canvas.Input.BlockedByWindow = blocked;
-        canvas.Renderer.PopClip();
-        canvas.Scrollbar(scrollId, well, content, inner.Height, insetRight: 3f, padY: 5f);
-    }
-
-    static void DrawText(KitCanvas canvas, string text, UiRect r, float inset, float size, Vector4 colour) =>
-        canvas.Renderer.DrawText(canvas.Renderer.FitText(text, MathF.Max(0, r.Width - inset), size), r.X + inset,
-            r.Y + (r.Height - canvas.Renderer.LineHeight(size)) * 0.5f, size, colour);
 
     #endregion
 }

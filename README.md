@@ -5,7 +5,10 @@ fetch the best of it from your storages.
 
 - **Loadouts** with a list of allowed items for each slot, each with a lowest and highest quality.
 - **Best for** protection, or for unarmed fighting (no weapons, gear that helps the fists).
+- **Characters** by squad, with their best weapon skill, what they wear in every slot and its quality, and what is still to change.
 - **Automatic**: idle characters look for missing or better gear by themselves. **Equip now** sends them at once.
+
+With [Job Manager](https://github.com/luke1992/kenshi-job-manager) installed too, your benches can make whole loadouts.
 
 Open it with **Ctrl+L** or the **GEAR** button. It needs the Meitou interface.
 

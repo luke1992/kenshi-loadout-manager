@@ -130,7 +130,17 @@ public sealed record AssignedView(CharacterId Character, int Loadout, bool Busy,
 /// <summary>
 /// What the mod's window shows, published with each snapshot.
 /// </summary>
-public sealed record LoadoutsView(IReadOnlyList<FactionView> Factions, IReadOnlyList<AssignedView> Assigned);
+public sealed record LoadoutsView(IReadOnlyList<FactionView> Factions, IReadOnlyList<AssignedView> Assigned, IReadOnlyList<PersonView> People);
+
+/// <summary>
+/// An item worn in a slot, with what its look and its numbers depend on, and its quality of the game's six grades (-1 for an item without).
+/// </summary>
+public sealed record WornView(byte Slot, string Record, int Level, float Quality, string Material, string Company, string Colour, sbyte Grade);
+
+/// <summary>
+/// What a character wears and how it fights: its best weapon skill, bare hands included, with its level, and the skills that go with any weapon.
+/// </summary>
+public sealed record PersonView(CharacterId Character, byte Skill, byte Level, byte Attack, byte Defence, byte Strength, byte Toughness, IReadOnlyList<WornView> Worn);
 
 /// <summary>
 /// <see cref="EditLoadout"/> between a player's game and a server.
@@ -214,12 +224,38 @@ sealed class LoadoutsViewCodec : ISnapshotExtraCodec<LoadoutsView>
             writer.Write(assigned.Wrong);
             writer.Write((byte)assigned.Last);
         }
+
+        writer.Write(view.People.Count);
+        foreach (var person in view.People) Write(writer, person);
     }
 
     /// <inheritdoc/>
     public LoadoutsView Read(BinaryReader reader) =>
         new(Wire.ReadList(reader, r => new FactionView(r.ReadInt32(), Wire.ReadList(r, Loadout.Read))),
-            Wire.ReadList(reader, r => new AssignedView(Wire.ReadCharacter(r), r.ReadInt32(), r.ReadBoolean(), r.ReadInt32(), (Outcome)r.ReadByte())));
+            Wire.ReadList(reader, r => new AssignedView(Wire.ReadCharacter(r), r.ReadInt32(), r.ReadBoolean(), r.ReadInt32(), (Outcome)r.ReadByte())),
+            Wire.ReadList(reader, ReadPerson));
+
+    static void Write(BinaryWriter writer, PersonView person)
+    {
+        Wire.Write(writer, person.Character);
+        foreach (byte number in new[] { person.Skill, person.Level, person.Attack, person.Defence, person.Strength, person.Toughness }) writer.Write(number);
+        writer.Write(person.Worn.Count);
+        foreach (var worn in person.Worn)
+        {
+            writer.Write(worn.Slot);
+            writer.Write(worn.Record);
+            writer.Write(worn.Level);
+            writer.Write(worn.Quality);
+            writer.Write(worn.Material);
+            writer.Write(worn.Company);
+            writer.Write(worn.Colour);
+            writer.Write(worn.Grade);
+        }
+    }
+
+    static PersonView ReadPerson(BinaryReader reader) =>
+        new(Wire.ReadCharacter(reader), reader.ReadByte(), reader.ReadByte(), reader.ReadByte(), reader.ReadByte(), reader.ReadByte(), reader.ReadByte(),
+            Wire.ReadList(reader, r => new WornView(r.ReadByte(), r.ReadString(), r.ReadInt32(), r.ReadSingle(), r.ReadString(), r.ReadString(), r.ReadString(), r.ReadSByte())));
 }
 
 /// <summary>
