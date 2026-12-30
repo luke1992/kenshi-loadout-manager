@@ -1,0 +1,253 @@
+using System.Diagnostics.CodeAnalysis;
+using Meitou.Simulation;
+using Meitou.Simulation.Network;
+
+namespace LoadoutManager;
+
+/// <summary>
+/// What <see cref="EditLoadout"/> changes.
+/// </summary>
+public enum LoadoutChange : byte
+{
+    /// <summary>
+    /// A new one: empty, or of what the command's character wears.
+    /// </summary>
+    Add,
+
+    /// <summary>
+    /// A new one like this one.
+    /// </summary>
+    Copy,
+
+    /// <summary>
+    /// Takes it off the list, and off the characters that had it.
+    /// </summary>
+    Remove,
+
+    /// <summary>
+    /// The name, the text.
+    /// </summary>
+    Rename,
+
+    /// <summary>
+    /// Whether idle characters look for something better by themselves, on or off.
+    /// </summary>
+    Auto,
+
+    /// <summary>
+    /// The <see cref="Purpose"/>, the value.
+    /// </summary>
+    For,
+
+    /// <summary>
+    /// A slot's <see cref="SlotMode"/>, the value.
+    /// </summary>
+    Mode,
+
+    /// <summary>
+    /// Allows an item, the text, in a slot.
+    /// </summary>
+    Allow,
+
+    /// <summary>
+    /// Takes an item, the text, off a slot's list.
+    /// </summary>
+    Forbid,
+
+    /// <summary>
+    /// The lowest quality of a slot's item, by the value.
+    /// </summary>
+    MinGrade,
+
+    /// <summary>
+    /// The highest quality of a slot's item, by the value.
+    /// </summary>
+    MaxGrade,
+}
+
+/// <summary>
+/// Changes a loadout of the giver's faction. Applied at once while the game is paused.
+/// </summary>
+[method: SetsRequiredMembers]
+public sealed record EditLoadout(int Loadout, LoadoutChange Change, int Slot = 0, string Text = "", int Value = 0) : SimCommand, IPausedCommand
+{
+    /// <summary>
+    /// The character whose gear a new loadout starts from; none for an empty one.
+    /// </summary>
+    public CharacterId Character { get; init; } = CharacterId.None;
+}
+
+/// <summary>
+/// Gives a character a loadout; 0 for none.
+/// </summary>
+[method: SetsRequiredMembers]
+public sealed record AssignLoadout(CharacterId Character, int Loadout) : SimCommand, IPausedCommand;
+
+/// <summary>
+/// Sends a character to put on its loadout, or calls it off.
+/// </summary>
+[method: SetsRequiredMembers]
+public sealed record EquipLoadout(CharacterId Character, bool Stop) : SimCommand, IPausedCommand;
+
+/// <summary>
+/// How a character's last errand ended.
+/// </summary>
+public enum Outcome : byte
+{
+    None,
+
+    /// <summary>
+    /// It went through every slot; what it could not find is still wrong.
+    /// </summary>
+    Done,
+
+    /// <summary>
+    /// Another order, or no way there.
+    /// </summary>
+    Stopped,
+
+    /// <summary>
+    /// A fight, a wound or a cage.
+    /// </summary>
+    Unable,
+
+    /// <summary>
+    /// What it wears is locked on or has nowhere to go.
+    /// </summary>
+    NoRoom,
+}
+
+/// <summary>
+/// The loadouts of a player faction.
+/// </summary>
+public sealed record FactionView(int Faction, IReadOnlyList<Loadout> Loadouts);
+
+/// <summary>
+/// A character's loadout, whether it is fetching it now, the slots not as it says (a bit each), and how the last errand ended.
+/// </summary>
+public sealed record AssignedView(CharacterId Character, int Loadout, bool Busy, int Wrong, Outcome Last);
+
+/// <summary>
+/// What the mod's window shows, published with each snapshot.
+/// </summary>
+public sealed record LoadoutsView(IReadOnlyList<FactionView> Factions, IReadOnlyList<AssignedView> Assigned);
+
+/// <summary>
+/// <see cref="EditLoadout"/> between a player's game and a server.
+/// </summary>
+sealed class EditLoadoutCodec : ICommandCodec<EditLoadout>
+{
+    /// <inheritdoc/>
+    public void Write(BinaryWriter writer, EditLoadout command)
+    {
+        writer.Write(command.Loadout);
+        writer.Write((byte)command.Change);
+        writer.Write((byte)command.Slot);
+        writer.Write(command.Text);
+        writer.Write(command.Value);
+        Wire.Write(writer, command.Character);
+    }
+
+    /// <inheritdoc/>
+    public EditLoadout Read(BinaryReader reader, long tick) =>
+        new(reader.ReadInt32(), (LoadoutChange)reader.ReadByte(), reader.ReadByte(), reader.ReadString(), reader.ReadInt32())
+        {
+            Character = Wire.ReadCharacter(reader),
+            Tick = tick,
+        };
+}
+
+/// <summary>
+/// <see cref="AssignLoadout"/> between a player's game and a server.
+/// </summary>
+sealed class AssignLoadoutCodec : ICommandCodec<AssignLoadout>
+{
+    /// <inheritdoc/>
+    public void Write(BinaryWriter writer, AssignLoadout command)
+    {
+        Wire.Write(writer, command.Character);
+        writer.Write(command.Loadout);
+    }
+
+    /// <inheritdoc/>
+    public AssignLoadout Read(BinaryReader reader, long tick) => new(Wire.ReadCharacter(reader), reader.ReadInt32()) { Tick = tick };
+}
+
+/// <summary>
+/// <see cref="EquipLoadout"/> between a player's game and a server.
+/// </summary>
+sealed class EquipLoadoutCodec : ICommandCodec<EquipLoadout>
+{
+    /// <inheritdoc/>
+    public void Write(BinaryWriter writer, EquipLoadout command)
+    {
+        Wire.Write(writer, command.Character);
+        writer.Write(command.Stop);
+    }
+
+    /// <inheritdoc/>
+    public EquipLoadout Read(BinaryReader reader, long tick) => new(Wire.ReadCharacter(reader), reader.ReadBoolean()) { Tick = tick };
+}
+
+/// <summary>
+/// <see cref="LoadoutsView"/> from a server to the players' games.
+/// </summary>
+sealed class LoadoutsViewCodec : ISnapshotExtraCodec<LoadoutsView>
+{
+    /// <inheritdoc/>
+    public void Write(BinaryWriter writer, LoadoutsView view)
+    {
+        writer.Write(view.Factions.Count);
+        foreach (var faction in view.Factions)
+        {
+            writer.Write(faction.Faction);
+            writer.Write(faction.Loadouts.Count);
+            foreach (var loadout in faction.Loadouts) loadout.Write(writer);
+        }
+
+        writer.Write(view.Assigned.Count);
+        foreach (var assigned in view.Assigned)
+        {
+            Wire.Write(writer, assigned.Character);
+            writer.Write(assigned.Loadout);
+            writer.Write(assigned.Busy);
+            writer.Write(assigned.Wrong);
+            writer.Write((byte)assigned.Last);
+        }
+    }
+
+    /// <inheritdoc/>
+    public LoadoutsView Read(BinaryReader reader) =>
+        new(Wire.ReadList(reader, r => new FactionView(r.ReadInt32(), Wire.ReadList(r, Loadout.Read))),
+            Wire.ReadList(reader, r => new AssignedView(Wire.ReadCharacter(r), r.ReadInt32(), r.ReadBoolean(), r.ReadInt32(), (Outcome)r.ReadByte())));
+}
+
+/// <summary>
+/// The parts the codecs share.
+/// </summary>
+static class Wire
+{
+    /// <summary>
+    /// The longest list read from another machine.
+    /// </summary>
+    const int MaxList = 4096;
+
+    public static void Write(BinaryWriter writer, CharacterId id)
+    {
+        writer.Write(id.Slot);
+        writer.Write(id.Generation);
+    }
+
+    public static CharacterId ReadCharacter(BinaryReader reader) => new(reader.ReadInt32(), reader.ReadInt32());
+
+    public static IReadOnlyList<T> ReadList<T>(BinaryReader reader, Func<BinaryReader, T> read)
+    {
+        int count = reader.ReadInt32();
+        if (count is < 0 or > MaxList) throw new InvalidDataException($"a list of {count}");
+
+        var list = new List<T>(count);
+        for (int i = 0; i < count; i++) list.Add(read(reader));
+
+        return list;
+    }
+}

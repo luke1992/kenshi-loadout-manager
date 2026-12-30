@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>LoadoutManager</AssemblyName>
+    <RootNamespace>LoadoutManager</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Version>0.1.0</Version>
+    <!-- Weapon numbers, storage reach and the window kit are internal to the game. -->
+    <MeitouPublicized>true</MeitouPublicized>
+    <!-- The folder that goes into Kenshi's mods folder. -->
+    <ModFolder>$(MSBuildThisFileDirectory)..\mod\LoadoutManager\</ModFolder>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Reference assemblies of the MeitouClient release the mod is built for; none of them is shipped. -->
+    <PackageReference Include="Meitou.References" Version="0.59.2" />
+  </ItemGroup>
+
+  <Target Name="CopyToModFolder" AfterTargets="Build">
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(ModFolder)" />
+  </Target>
+
+</Project>

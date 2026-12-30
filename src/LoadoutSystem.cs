@@ -1,0 +1,322 @@
+using System.Text;
+using Meitou.Modding;
+using Meitou.Simulation;
+using Meitou.Simulation.Items;
+using Meitou.Simulation.Player;
+using Meitou.Simulation.Population;
+
+namespace LoadoutManager;
+
+/// <summary>
+/// Keeps the players' loadouts and who has which, and sees the errands through. Changed in the serial phases only.
+/// </summary>
+sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveData, IStateHashed
+{
+    /// <summary>
+    /// The version of the save data's layout.
+    /// </summary>
+    const int SaveVersion = 1;
+
+    /// <summary>
+    /// The most loadouts a faction has.
+    /// </summary>
+    const int Most = 100;
+
+    /// <summary>
+    /// Ticks between two looks at what the characters wear, for the window: one second of game time.
+    /// </summary>
+    const int LookEvery = 30;
+
+    /// <summary>
+    /// Ticks between two looks of an idle character for something better: ten seconds of game time, and a hundred after a try that failed.
+    /// </summary>
+    const int TryEvery = 300, RetryAfter = 3000;
+
+    /// <summary>
+    /// A character's loadout, the errand it is on, how the last one ended, and from when it may look for something better by itself.
+    /// </summary>
+    sealed class Wearer
+    {
+        public int Loadout;
+        public Errand? Errand;
+        public Outcome Last;
+        public long NextTry;
+    }
+
+    /// <summary>
+    /// The loadouts, by the player faction's place in the world's roster.
+    /// </summary>
+    readonly SortedDictionary<int, List<Loadout>> _loadouts = [];
+
+    /// <summary>
+    /// The characters with a loadout, by their lasting id.
+    /// </summary>
+    readonly SortedDictionary<ulong, Wearer> _wearers = [];
+
+    /// <summary>
+    /// Commands that came while no lasting id could be given (between a save made in pause and the next tick), applied at the next inputs.
+    /// </summary>
+    readonly List<SimCommand> _waiting = [];
+
+    /// <summary>
+    /// The view last published; null when something may have changed since.
+    /// </summary>
+    LoadoutsView? _view;
+
+    #region Commands
+
+    /// <inheritdoc/>
+    public void Inputs(World world, IReadOnlyList<SimCommand> commands)
+    {
+        SimCommand[] all = [.. _waiting, .. commands];
+        _waiting.Clear();
+        foreach (var command in all) Apply(world, command);
+
+        if (world.Tick % LookEvery == 0) _view = null;
+        SeeThrough(world);
+    }
+
+    /// <summary>
+    /// Carries out one of the mod's commands; any other is left alone.
+    /// </summary>
+    void Apply(World world, SimCommand command)
+    {
+        if (command is not (EditLoadout or AssignLoadout or EquipLoadout)) return;
+
+        _view = null;
+        if (world.Players.SeatOf(command) is not { } seat || RosterPlace(world, seat.Faction) is not (>= 0 and var place)) return;
+
+        if (!_loadouts.TryGetValue(place, out var loadouts)) _loadouts[place] = loadouts = [];
+        if (command is EditLoadout edit)
+        {
+            Edit(world, seat, loadouts, edit);
+            return;
+        }
+
+        var character = command is AssignLoadout assign ? assign.Character : ((EquipLoadout)command).Character;
+        if (Member(world, seat, character) is not { } cold) return;
+        if (cold.LastingId.Value == 0 && !GiveId(world, character))
+        {
+            _waiting.Add(command);
+            return;
+        }
+
+        var wearer = _wearers.GetValueOrDefault(cold.LastingId.Value);
+        if (command is AssignLoadout to)
+        {
+            if (to.Loadout != 0 && loadouts.Exists(l => l.Id == to.Loadout)) _wearers[cold.LastingId.Value] = new() { Loadout = to.Loadout };
+            else _wearers.Remove(cold.LastingId.Value);
+        }
+        else if (command is EquipLoadout equip && wearer is not null)
+        {
+            wearer.Errand = equip.Stop ? null : new();
+            wearer.Last = equip.Stop ? Outcome.Stopped : Outcome.None;
+            if (equip.Stop) wearer.NextTry = world.Tick + RetryAfter;
+        }
+    }
+
+    static bool GiveId(World world, CharacterId character)
+    {
+        try
+        {
+            world.LastingIds.GetOrGive(character);
+            return true;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// A character of the seat's faction; null for any other.
+    /// </summary>
+    static CharacterCold? Member(World world, PlayerSeat seat, CharacterId id) =>
+        world.Characters.TryResolveNext(id, out int slot) && world.Characters.Cold(slot) is { } cold && seat.Faction.Includes(cold) ? cold : null;
+
+    /// <summary>
+    /// A player faction's place in the roster; -1 for none.
+    /// </summary>
+    static int RosterPlace(World world, PlayerFaction? faction)
+    {
+        for (int i = 0; faction is not null && i < world.Players.Factions.Count; i++)
+            if (ReferenceEquals(world.Players.Factions[i], faction)) return i;
+
+        return -1;
+    }
+
+    void Edit(World world, PlayerSeat seat, List<Loadout> loadouts, EditLoadout edit)
+    {
+        int at = loadouts.FindIndex(l => l.Id == edit.Loadout), next = loadouts.Count == 0 ? 1 : loadouts.Max(l => l.Id) + 1;
+        if (edit.Change == LoadoutChange.Add)
+        {
+            if (loadouts.Count >= Most) return;
+
+            string name = edit.Text.Length > 0 ? Shortened(edit.Text) : Text.Of("Loadout {1}", next);
+            loadouts.Add(Member(world, seat, edit.Character)?.Inventory is { } worn ? Loadout.Of(next, name, worn) : Loadout.New(next, name));
+            return;
+        }
+
+        if (at < 0 || (uint)edit.Slot >= Slots.Count) return;
+
+        var loadout = loadouts[at];
+        foreach (var (_, wearer) in WearersOf(world, seat.Faction, loadout.Id)) wearer.NextTry = 0;
+
+        var rule = loadout.Rules[edit.Slot];
+        switch (edit.Change)
+        {
+            case LoadoutChange.Copy when loadouts.Count < Most:
+                loadouts.Insert(at + 1, loadout with { Id = next, Name = Shortened(Text.Of("{1} copy", loadout.Name)) });
+                break;
+            case LoadoutChange.Remove:
+                loadouts.RemoveAt(at);
+                foreach (var (id, _) in WearersOf(world, seat.Faction, loadout.Id)) _wearers.Remove(id);
+                break;
+            case LoadoutChange.Rename when edit.Text.Trim().Length > 0:
+                loadouts[at] = loadout with { Name = Shortened(edit.Text) };
+                break;
+            case LoadoutChange.Auto:
+                loadouts[at] = loadout with { Auto = !loadout.Auto };
+                break;
+            case LoadoutChange.For when edit.Value is >= 0 and <= (int)Purpose.Unarmed:
+                loadouts[at] = loadout with { For = (Purpose)edit.Value };
+                break;
+            case LoadoutChange.Mode when edit.Value is >= 0 and <= (int)SlotMode.Empty:
+                loadouts[at] = loadout.With(edit.Slot, rule with { Mode = (SlotMode)edit.Value });
+                break;
+            case LoadoutChange.Allow when edit.Text.Length > 0:
+                loadouts[at] = loadout.With(edit.Slot, rule.Add(edit.Text));
+                break;
+            case LoadoutChange.Forbid:
+                loadouts[at] = loadout.With(edit.Slot, rule.Remove(edit.Text));
+                break;
+            case LoadoutChange.MinGrade or LoadoutChange.MaxGrade:
+                loadouts[at] = loadout.With(edit.Slot, rule.Grade(edit.Text, edit.Change == LoadoutChange.MaxGrade, Math.Clamp(edit.Value, -Allowed.Best, Allowed.Best)));
+                break;
+        }
+    }
+
+    static string Shortened(string name) => name.Length > Loadout.LongestName ? name[..Loadout.LongestName] : name;
+
+    KeyValuePair<ulong, Wearer>[] WearersOf(World world, PlayerFaction faction, int loadout) =>
+        [.. _wearers.Where(w => w.Value.Loadout == loadout && Resolve(world, w.Key) is var (_, cold) && faction.Includes(cold))];
+
+    #endregion
+
+    #region Errands
+
+    void SeeThrough(World world)
+    {
+        Wardrobe? wardrobe = null;
+        foreach (var (id, wearer) in _wearers)
+        {
+            bool turn = (world.Tick + (long)(id % TryEvery)) % TryEvery == 0 && world.Tick >= wearer.NextTry;
+            if (wearer.Errand is null && !turn || Resolve(world, id) is not var (slot, cold)) continue;
+            if (LoadoutOf(world, cold, wearer) is not { } loadout || world.SystemOf<PopulationSystem>()?.Data is not { } data) continue;
+
+            if (wearer.Errand is null && !(loadout.Auto && Errand.Idle(world, slot, cold))) continue;
+
+            wardrobe ??= new(world, data);
+            var errand = wearer.Errand ??= new();
+            if (errand.Step(world, slot, cold, loadout, wardrobe, i => MeantForAnother(errand, i)) is not { } end) continue;
+
+            (wearer.Errand, wearer.Last) = (null, end);
+            if (end != Outcome.Done) wearer.NextTry = world.Tick + RetryAfter;
+            _view = null;
+        }
+    }
+
+    bool MeantForAnother(Errand errand, ItemInstance item) =>
+        _wearers.Values.Any(w => w.Errand is { } other && other != errand && other.Means(item));
+
+    /// <summary>
+    /// The character of a lasting id while it is in the world.
+    /// </summary>
+    static (int Slot, CharacterCold Cold)? Resolve(World world, ulong lasting) =>
+        world.LastingIds.Find(new(lasting)) is { IsNone: false } id && world.Characters.TryResolveNext(id, out int slot)
+            && world.Characters.Cold(slot) is { } cold ? (slot, cold) : null;
+
+    Loadout? LoadoutOf(World world, CharacterCold cold, Wearer wearer) =>
+        _loadouts.GetValueOrDefault(Math.Max(0, RosterPlace(world, world.Players.OfCharacter(cold))))?.Find(l => l.Id == wearer.Loadout);
+
+    #endregion
+
+    #region View
+
+    /// <inheritdoc/>
+    public object? Publish(World world) => _loadouts.Count == 0 ? null : _view ??= View(world);
+
+    LoadoutsView View(World world)
+    {
+        var assigned = new List<AssignedView>();
+        foreach (var (id, wearer) in _wearers)
+            if (Resolve(world, id) is var (slot, cold) && LoadoutOf(world, cold, wearer) is { } loadout)
+                assigned.Add(new(world.Characters.IdOf(slot), wearer.Loadout, wearer.Errand is not null, Wardrobe.Wrong(loadout, cold), wearer.Last));
+
+        return new([.. _loadouts.Where(l => l.Key < world.Players.Factions.Count)
+            .Select(l => new FactionView(world.Players.Factions[l.Key].Index, [.. l.Value]))], assigned);
+    }
+
+    #endregion
+
+    #region Save and hash
+
+    /// <inheritdoc/>
+    public void Write(Stream stream)
+    {
+        using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
+        writer.Write(SaveVersion);
+        writer.Write(_loadouts.Count);
+        foreach (var (place, loadouts) in _loadouts)
+        {
+            writer.Write(place);
+            writer.Write(loadouts.Count);
+            foreach (var loadout in loadouts) loadout.Write(writer);
+        }
+
+        writer.Write(_wearers.Count);
+        foreach (var (id, wearer) in _wearers)
+        {
+            writer.Write(id);
+            writer.Write(wearer.Loadout);
+            writer.Write(wearer.Errand is not null);
+            writer.Write((byte)wearer.Last);
+        }
+    }
+
+    /// <inheritdoc/>
+    public void Read(Stream stream)
+    {
+        using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
+        int version = reader.ReadInt32();
+        if (version != SaveVersion) throw new InvalidDataException($"Loadout Manager save data of version {version}; this mod reads {SaveVersion}");
+
+        _loadouts.Clear();
+        _wearers.Clear();
+        _view = null;
+        for (int left = reader.ReadInt32(); left > 0; left--) _loadouts[reader.ReadInt32()] = [.. Wire.ReadList(reader, Loadout.Read)];
+
+        // An errand under way starts again from where the character stands.
+        for (int left = reader.ReadInt32(); left > 0; left--)
+            _wearers[reader.ReadUInt64()] = new() { Loadout = reader.ReadInt32(), Errand = reader.ReadBoolean() ? new() : null, Last = (Outcome)reader.ReadByte() };
+    }
+
+    /// <inheritdoc/>
+    public void Hash(ref StateHasher hasher)
+    {
+        foreach (var (place, loadouts) in _loadouts)
+        {
+            hasher.Add(place);
+            foreach (var loadout in loadouts) loadout.Hash(ref hasher);
+        }
+
+        foreach (var (id, wearer) in _wearers)
+        {
+            hasher.Add(id);
+            hasher.Add(wearer.Loadout);
+            hasher.Add(wearer.Errand is null ? 0 : 1);
+        }
+    }
+
+    #endregion
+}
