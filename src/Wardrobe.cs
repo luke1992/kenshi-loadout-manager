@@ -95,13 +95,13 @@ sealed class Wardrobe(World world, PopulationData data)
     /// <summary>
     /// The nearest of an item the character has too few of; null for enough, or none found.
     /// </summary>
-    static Find? ToCarry(Carried carried, CharacterCold cold, List<Machine> stores)
+    Find? ToCarry(Carried carried, CharacterCold cold, List<Machine> stores)
     {
         int lack = Supplies.Lack(carried, cold);
         if (lack == 0) return null;
 
         foreach (var store in stores)
-            if (store.Storage!.Items.Find(carried.Takes) is { } item)
+            if (store.Storage!.Items.Find(i => carried.Takes(i) && MayTake(cold, store, i)) is { } item)
                 return new(-1, item, store.Storage, store.Site, store.Position) { Count = lack, Carried = carried.Item };
 
         return null;
@@ -110,7 +110,7 @@ sealed class Wardrobe(World world, PopulationData data)
     /// <summary>
     /// Every item for a slot, the character's own first and then the storages from the nearest, so of two alike the nearer is taken.
     /// </summary>
-    static IEnumerable<Find> Found(int slot, CharacterCold cold, List<Machine> stores)
+    IEnumerable<Find> Found(int slot, CharacterCold cold, List<Machine> stores)
     {
         int type = InventoryCommands.SectionSlot(Slots.Sections[slot]) ?? -1;
         foreach (var grid in new[] { cold.Inventory, cold.Inventory?.Backpack?.Contents })
@@ -119,8 +119,14 @@ sealed class Wardrobe(World world, PopulationData data)
 
         foreach (var store in stores)
             foreach (var item in store.Storage!.Items)
-                if (item.AttachSlot == type) yield return new(slot, item, store.Storage, store.Site, store.Position);
+                if (item.AttachSlot == type && MayTake(cold, store, item)) yield return new(slot, item, store.Storage, store.Site, store.Position);
     }
+
+    /// <summary>
+    /// Whether other mods let the character take the item from the storage: Job Manager keeps it from what is a stockpile.
+    /// </summary>
+    bool MayTake(CharacterCold cold, Machine store, ItemInstance item) =>
+        world.StorageRank(cold, store.Site, StorageUse.Take, item.Record) != StoragePriority.Forbidden;
 
     /// <summary>
     /// The faction's open storages in range, nearest first. One the player forbids taking from is left alone.
