@@ -60,6 +60,13 @@ sealed class Errand
     public Outcome? Step(World world, int slot, CharacterCold cold, Loadout loadout, Wardrobe wardrobe, Func<ItemInstance, bool> taken)
     {
         if (!Able(cold)) return Outcome.Unable;
+        if (Treatment.Awaited(world, slot))
+        {
+            Treatment.StopWalk(world, slot, cold, _order);
+            (_site, _order) = (null, null);
+            return null;
+        }
+
         string? at = _site;
         if (at is not null)
         {
