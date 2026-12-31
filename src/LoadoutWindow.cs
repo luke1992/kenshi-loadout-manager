@@ -11,6 +11,7 @@ using Meitou.Game.Ui.Kit;
 using Meitou.Modding;
 using Meitou.Simulation;
 using Meitou.Simulation.Items;
+using Meitou.Simulation.Player;
 using Meitou.Simulation.Trading;
 
 namespace LoadoutManager;
@@ -158,7 +159,9 @@ sealed class LoadoutWindow(ModContext context)
 
         DrawSlots(canvas, loadout, new(r.X + first + gap, r.Y, second, r.Height), s);
         float x = r.X + first + second + gap * 2;
-        DrawRule(canvas, loadout, new(x, r.Y, r.X + r.Width - x, r.Height), s);
+        var side = new UiRect(x, r.Y, r.X + r.Width - x, r.Height);
+        if (_slot == Slots.Count) DrawCarry(canvas, loadout, side, s);
+        else DrawRule(canvas, loadout, side, s);
     }
 
     void DrawNames(KitCanvas canvas, IReadOnlyList<Loadout> loadouts, UiRect r, float s)
@@ -189,12 +192,10 @@ sealed class LoadoutWindow(ModContext context)
         if (typed.Length == 0 && canvas.Input.EditingId != NameId) canvas.Input.BeginEdit(NameId, "");
         if (typed != loadout.Name && typed.Trim().Length > 0) Send(new EditLoadout(loadout.Id, LoadoutChange.Rename, Text: typed));
 
-        float y = r.Y + 38f * s, height = 46f * s;
+        float y = r.Y + 38f * s, height = 41f * s;
         for (int slot = 0; slot < Slots.Count; slot++, y += height + gap)
         {
             var rule = loadout.RuleOf(slot);
-            var (clicked, _, _, face, ink) = canvas.ForgedButtonFrame(KitMotion.Id(Scope + 11, Slots.Sections[slot]), new(r.X, y, r.Width, height), selected: slot == _slot);
-            KitParts.DrawText(canvas, Slots.Names[slot], new(face.X, face.Y + 3f * s, face.Width, face.Height * 0.5f), 8f * s, 12f * s, ink);
             string says = rule.Mode switch
             {
                 SlotMode.Any => Text.Of("Left as it is"),
@@ -202,14 +203,11 @@ sealed class LoadoutWindow(ModContext context)
                 _ when rule.Items.Count == 0 => Text.Of("Nothing allowed yet"),
                 _ => string.Join(", ", rule.Items.Select(a => NameOf(a.Record))),
             };
-            KitParts.DrawText(canvas, says, new(face.X, face.Y + face.Height * 0.5f - 2f * s, face.Width - 8f * s, face.Height * 0.5f), 8f * s, 10.5f * s,
-                rule.Mode == SlotMode.Any ? canvas.Tokens.GreyedBright : canvas.Tokens.BrassLight);
-            if (!clicked) continue;
-
-            _slot = slot;
-            canvas.Input.SetScroll(ItemScrollId, 0);
-            canvas.Input.SetScroll(AllowedScrollId, 0);
+            DrawPlace(canvas, slot, Slots.Names[slot], says, rule.Mode == SlotMode.Any, new(r.X, y, r.Width, height), s);
         }
+
+        DrawPlace(canvas, Slots.Count, Text.Of("Carry"), loadout.Carry.Count == 0 ? Text.Of("Nothing") : string.Join(", ", loadout.Carry.Select(c => $"{c.Count} {SupplyName(c.Item)}")),
+            loadout.Carry.Count == 0, new(r.X, y, r.Width, height), s);
 
         y = r.Y + r.Height - h * 2 - gap * 2;
         KitParts.DrawText(canvas, Text.Of("Best for"), new(r.X, y, 62f * s, h), 2f * s, 12f * s, canvas.Tokens.PaperLight);
@@ -219,7 +217,7 @@ sealed class LoadoutWindow(ModContext context)
         y = r.Y + r.Height - h;
         float third = (r.Width - gap * 2) / 3;
         if (canvas.ForgedButton(KitMotion.Id(Scope + 12), new(r.X, y, third, h), Text.Of("Automatic"), selected: loadout.Auto, fontSize: 11f, uppercase: false,
-            tooltip: Text.Of("Idle characters look for missing or better gear by themselves")))
+            tooltip: Text.Of("Idle characters look for missing or better gear by themselves, and all fetch what they are to carry")))
             Send(new EditLoadout(loadout.Id, LoadoutChange.Auto));
         if (canvas.ForgedButton(KitMotion.Id(Scope + 13), new(r.X + third + gap, y, third, h), Text.Of("Duplicate"), fontSize: 11f, uppercase: false))
             Send(new EditLoadout(loadout.Id, LoadoutChange.Copy));
@@ -229,6 +227,22 @@ sealed class LoadoutWindow(ModContext context)
 
         if (sure) Send(new EditLoadout(loadout.Id, LoadoutChange.Remove));
         _deleting = sure ? 0 : loadout.Id;
+    }
+
+    /// <summary>
+    /// Draws the button of a slot, or of what is carried after the last, with what is set there.
+    /// </summary>
+    void DrawPlace(KitCanvas canvas, int place, string name, string says, bool nothing, UiRect r, float s)
+    {
+        var (clicked, _, _, face, ink) = canvas.ForgedButtonFrame(KitMotion.Id(Scope + 11, place.ToString()), r, selected: place == _slot);
+        KitParts.DrawText(canvas, name, new(face.X, face.Y + 2f * s, face.Width, face.Height * 0.5f), 8f * s, 12f * s, ink);
+        KitParts.DrawText(canvas, says, new(face.X, face.Y + face.Height * 0.5f - 2f * s, face.Width - 8f * s, face.Height * 0.5f), 8f * s, 10.5f * s,
+            nothing ? canvas.Tokens.GreyedBright : canvas.Tokens.BrassLight);
+        if (!clicked) return;
+
+        _slot = place;
+        canvas.Input.SetScroll(ItemScrollId, 0);
+        canvas.Input.SetScroll(AllowedScrollId, 0);
     }
 
     void DrawRule(KitCanvas canvas, Loadout loadout, UiRect r, float s)
@@ -285,24 +299,93 @@ sealed class LoadoutWindow(ModContext context)
 
     void DrawItems(KitCanvas canvas, Loadout loadout, SlotRule rule, UiRect r, float s)
     {
-        string typed = MeitouPanelHelpers.DrawSearchBox(canvas, ItemSearchId, ItemSearchId ^ 1, new(r.X, r.Y, r.Width, 29f * s), _itemSearch, Text.Of("Search an item to allow"), s);
+        var (well, search) = DrawSearch(canvas, r, Text.Of("Search an item to allow"), s);
+        var (width, height) = InventoryCommands.SectionSize(Slots.Sections[_slot]);
+        bool cells = InventoryCommands.LiesInCells(Slots.Sections[_slot]);
+        var rows = Wearables[SlotType].Where(w => (!cells || w.Width <= width && w.Height <= height)
+            && rule.Items.All(a => a.Record != w.Record) && w.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase))
+            .Select(w => (w.Record, w.Name)).ToList();
+        DrawChoices(canvas, rows, well, s, item => Send(new EditLoadout(loadout.Id, LoadoutChange.Allow, _slot, item)));
+    }
+
+    /// <summary>
+    /// Draws the search box over an empty well; answers the well and what is searched.
+    /// </summary>
+    (UiRect Well, string Search) DrawSearch(KitCanvas canvas, UiRect r, string hint, float s)
+    {
+        string typed = MeitouPanelHelpers.DrawSearchBox(canvas, ItemSearchId, ItemSearchId ^ 1, new(r.X, r.Y, r.Width, 29f * s), _itemSearch, hint, s);
         if (typed != _itemSearch) canvas.Input.SetScroll(ItemScrollId, 0);
         _itemSearch = typed;
 
         var well = new UiRect(r.X, r.Y + 35f * s, r.Width, r.Height - 35f * s);
         MeitouPanelHelpers.DrawWarmWell(canvas, well, 4f);
-        var (width, height) = InventoryCommands.SectionSize(Slots.Sections[_slot]);
-        bool cells = InventoryCommands.LiesInCells(Slots.Sections[_slot]);
-        var rows = Wearables[SlotType].Where(w => (!cells || w.Width <= width && w.Height <= height)
-            && rule.Items.All(a => a.Record != w.Record) && w.Name.Contains(_itemSearch.Trim(), StringComparison.CurrentCultureIgnoreCase)).ToList();
+
+        return (well, typed.Trim());
+    }
+
+    /// <summary>
+    /// Draws the items to pick from.
+    /// </summary>
+    void DrawChoices(KitCanvas canvas, List<(string Item, string Name)> rows, UiRect well, float s, Action<string> pick)
+    {
         if (rows.Count == 0) canvas.DrawCenteredText(Text.Of("No matches"), well, 12f * s, canvas.Tokens.GreyedBright);
         KitParts.DrawList(canvas, ItemScrollId, well, rows.Count, 28f * s, 4f * s, s, (i, row) =>
         {
-            var (clicked, _, _, face, ink) = canvas.ForgedButtonFrame(KitMotion.Id(Scope + 19, rows[i].Record), row);
-            float x = DrawIcon(canvas, rows[i].Record, face, s);
+            var (clicked, _, _, face, ink) = canvas.ForgedButtonFrame(KitMotion.Id(Scope + 19, rows[i].Item), row);
+            float x = DrawIcon(canvas, rows[i].Item, face, s);
             KitParts.DrawText(canvas, rows[i].Name, new(x, face.Y, face.X + face.Width - x, face.Height), 0, 12f * s, ink);
-            if (clicked) Send(new EditLoadout(loadout.Id, LoadoutChange.Allow, _slot, rows[i].Record));
+            if (clicked) pick(rows[i].Item);
         });
+    }
+
+    #endregion
+
+    #region Carry
+
+    /// <summary>
+    /// The items that can be carried, the kinds and then by name; found when first shown.
+    /// </summary>
+    List<(string Item, string Name)>? _supplies;
+
+    List<(string Item, string Name)> Carriable => _supplies ??= [.. Carried.Kinds.Select(k => (k.Item, Text.Of(k.Name))),
+        .. context.Data.OfType(FcsRecordType.Item).Where(r => !Hidden(r.StringId)).Select(r => context.Population.Items.Create(r.StringId))
+            .Where(i => i is { Width: > 0, Name.Length: > 0 } && i.ItemFunction is not (PlayerSystem.MoneyFunction or FeedSystem.LimbFunction))
+            .Select(i => (i!.Record, i.ShownName())).OrderBy(i => i.Item2, StringComparer.CurrentCulture)];
+
+    string SupplyName(string item) => Carriable.Find(c => c.Item == item).Name ?? item;
+
+    void DrawCarry(KitCanvas canvas, Loadout loadout, UiRect r, float s)
+    {
+        MeitouPanelHelpers.DrawSectionHeader(canvas, Text.Of("Carry"), new(r.X, r.Y, r.Width, 18f * s), s);
+        KitParts.DrawText(canvas, Text.Of("Kept in the pack and fetched from your storages: when idle, or at work once half is gone"), new(r.X, r.Y + 23f * s, r.Width, 26f * s), 2f * s,
+            11f * s, canvas.Tokens.GreyedBright);
+
+        float top = 56f * s, half = MathF.Round((r.Height - top) * 0.48f);
+        var well = new UiRect(r.X, r.Y + top, r.Width, half);
+        MeitouPanelHelpers.DrawWarmWell(canvas, well, 4f);
+        if (loadout.Carry.Count == 0) canvas.DrawCenteredText(Text.Of("Pick what to carry below: medicine, bolts, food"), well, 12f * s, canvas.Tokens.GreyedBright);
+        KitParts.DrawList(canvas, AllowedScrollId, well, loadout.Carry.Count, 32f * s, 4f * s, s, (i, row) => DrawCarried(canvas, loadout, loadout.Carry[i], row, s));
+
+        var r2 = new UiRect(r.X, r.Y + top + half + 10f * s, r.Width, r.Height - top - half - 10f * s);
+        var (below, search) = DrawSearch(canvas, r2, Text.Of("Search an item to carry"), s);
+        var rows = Carriable.Where(c => loadout.Carry.All(l => l.Item != c.Item) && c.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase)).ToList();
+        DrawChoices(canvas, rows, below, s, item => Send(new EditLoadout(loadout.Id, LoadoutChange.Carry, Text: item, Value: 1)));
+    }
+
+    void DrawCarried(KitCanvas canvas, Loadout loadout, Carried carried, UiRect row, float s)
+    {
+        canvas.Renderer.Rect(row, UiTokens.Rgba(38, 32, 26, 0.9f), 3f * s, canvas.Tokens.PlateRimSoft, 1f);
+        float right = row.X + row.Width - 29f * s, y = row.Y + 4f * s, h = row.Height - 8f * s;
+        if (canvas.ForgedButton(KitMotion.Id(Scope + 25, carried.Item), new(right, y, 24f * s, h), "x", danger: true, fontSize: 11f, uppercase: false, tooltip: Text.Of("Remove")))
+            Send(new EditLoadout(loadout.Id, LoadoutChange.Leave, Text: carried.Item));
+
+        right -= 117f * s;
+        int by = canvas.StepperPill(KitMotion.Id(Scope + 26, carried.Item), new(right, y, 112f * s, h), carried.Count.ToString(), carried.Count > 1, carried.Count < Carried.MostUnits,
+            Text.Of("How many to carry. Shift: 10 at a time"), false);
+        if (by != 0) Send(new EditLoadout(loadout.Id, LoadoutChange.Carry, Text: carried.Item, Value: by * (canvas.Input.ShiftHeld ? 10 : 1)));
+
+        float x = DrawIcon(canvas, carried.Item, row, s);
+        KitParts.DrawText(canvas, SupplyName(carried.Item), new(x, row.Y, right - 6f * s - x, row.Height), 0, 12f * s, canvas.Tokens.PaperLight);
     }
 
     #endregion

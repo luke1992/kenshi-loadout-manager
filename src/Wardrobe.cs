@@ -11,7 +11,14 @@ namespace LoadoutManager;
 /// <summary>
 /// An item found for a slot: where it is (<paramref name="Site"/> null: on the character) and the grid that holds it.
 /// </summary>
-sealed record Find(int Slot, ItemInstance? Item, Inventory? Grid, string? Site, Vector3 Position);
+sealed record Find(int Slot, ItemInstance? Item, Inventory? Grid, string? Site, Vector3 Position)
+{
+    /// <summary>
+    /// For something to carry, how many are wanted and what the loadout calls it; 0 for something to wear.
+    /// </summary>
+    public int Count { get; init; }
+    public string Carried { get; init; } = "";
+}
 
 /// <summary>
 /// Finds what a loadout wants for a character and puts it on: from its own pack, and from its faction's storages within the game's job range. Serial
@@ -42,7 +49,7 @@ sealed class Wardrobe(World world, PopulationData data)
             if (!right) wrong |= 1 << slot;
         }
 
-        return wrong;
+        return Supplies.Complete(loadout, cold) ? wrong : wrong | Supplies.Bit;
     }
 
     static List<ItemInstance> Worn(CharacterCold cold, int slot) =>
@@ -50,9 +57,10 @@ sealed class Wardrobe(World world, PopulationData data)
 
     /// <summary>
     /// What is to be changed now: for each slot not in <paramref name="skip"/>, the best allowed item found, when it is better than what is worn, or
-    /// what is to be taken off. <paramref name="taken"/> says which items are already meant for another character.
+    /// what is to be taken off; and what is to be fetched to carry, but for the items in <paramref name="without"/>. <paramref name="taken"/> says which
+    /// items are already meant for another character.
     /// </summary>
-    public List<Find> Changes(Loadout loadout, int who, CharacterCold cold, int skip, Func<ItemInstance, bool> taken)
+    public List<Find> Changes(Loadout loadout, int who, CharacterCold cold, int skip, IReadOnlySet<string> without, Func<ItemInstance, bool> taken)
     {
         var changes = new List<Find>();
         var chosen = new HashSet<ItemInstance>(ReferenceEqualityComparer.Instance);
@@ -79,7 +87,24 @@ sealed class Wardrobe(World world, PopulationData data)
             changes.Add(find);
         }
 
+        changes.AddRange(loadout.Carry.Where(c => !without.Contains(c.Item)).Select(c => ToCarry(c, cold, stores)).OfType<Find>());
+
         return changes;
+    }
+
+    /// <summary>
+    /// The nearest of an item the character has too few of; null for enough, or none found.
+    /// </summary>
+    static Find? ToCarry(Carried carried, CharacterCold cold, List<Machine> stores)
+    {
+        int lack = Supplies.Lack(carried, cold);
+        if (lack == 0) return null;
+
+        foreach (var store in stores)
+            if (store.Storage!.Items.Find(carried.Takes) is { } item)
+                return new(-1, item, store.Storage, store.Site, store.Position) { Count = lack, Carried = carried.Item };
+
+        return null;
     }
 
     /// <summary>
@@ -180,6 +205,42 @@ sealed class Wardrobe(World world, PopulationData data)
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Takes as many as wanted of something to carry into the pack; false when it has no room for one.
+    /// </summary>
+    public bool Fetch(CharacterCold cold, Find find)
+    {
+        var (item, grid) = (find.Item!, find.Grid!);
+        int wanted = Math.Min(find.Count, item.Quantity);
+        var part = item;
+        if (wanted < item.Quantity)
+        {
+            part = item.WithQuantity(wanted);
+            item.Quantity -= wanted;
+        }
+        else
+        {
+            grid.Items.Remove(item);
+        }
+
+        var (section, x, y) = (item.Section, item.X, item.Y);
+        bool all = cold.Inventory!.Add(part);
+        int left = all ? 0 : part.Quantity;
+        if (left > 0 && ReferenceEquals(part, item))
+        {
+            (item.Section, item.X, item.Y) = (section, x, y);
+            grid.Items.Add(item);
+        }
+        else if (left > 0)
+        {
+            item.Quantity += left;
+        }
+
+        world.Machines.Touch();
+
+        return left < wanted;
     }
 
     /// <summary>

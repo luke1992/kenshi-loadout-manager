@@ -1,6 +1,7 @@
 using System.Numerics;
 using Meitou.Data.Gameplay.Ai;
 using Meitou.Simulation;
+using Meitou.Simulation.Ai;
 using Meitou.Simulation.Bodies;
 using Meitou.Simulation.Items;
 using Meitou.Simulation.Movement;
@@ -10,7 +11,8 @@ using Meitou.Simulation.Production;
 namespace LoadoutManager;
 
 /// <summary>
-/// A character on its way to put on its loadout: it changes what it has in its pack, then walks to one storage after another. The walk is a move
+/// A character on its way to put on its loadout and to fetch what that has carried: it changes what it has in its pack, then walks to one storage
+/// after another. The walk is a move
 /// order of the game's, so any other order calls it off. Serial phases only.
 /// </summary>
 sealed class Errand
@@ -28,10 +30,22 @@ sealed class Errand
     int _skip;
 
     /// <summary>
-    /// The storage it walks to and the move order there; null while it does not walk.
+    /// The things to carry given up: the pack has no room for them.
+    /// </summary>
+    readonly HashSet<string> _without = [];
+
+    /// <summary>
+    /// The storage it walks to, the move order there and where that ends; null while it does not walk.
     /// </summary>
     string? _site;
     OrderEntry? _order;
+    Vector3 _goal;
+
+    /// <summary>
+    /// How near the end of its way, flat and in height, a character whose walk is over counts as there: the game's own test wants it to have stopped,
+    /// and one with work is off to it again the same moment.
+    /// </summary>
+    const float Near = 30, NearHeight = 15;
 
     /// <summary>
     /// The items it walks for, which no other character is sent for.
@@ -46,9 +60,12 @@ sealed class Errand
     public Outcome? Step(World world, int slot, CharacterCold cold, Loadout loadout, Wardrobe wardrobe, Func<ItemInstance, bool> taken)
     {
         if (!Able(cold)) return Outcome.Unable;
-        if (_site is not null)
+        string? at = _site;
+        if (at is not null)
         {
-            if (!Reaches(world, slot, _site)) return ReferenceEquals(cold.OrderQueue.Front, _order) ? null : Outcome.Stopped;
+            bool walks = ReferenceEquals(cold.OrderQueue.Front, _order);
+            bool there = Reaches(world, slot, at) || cold.OrderQueue.Count == 0 && AtGoal(world, slot);
+            if (!there) return walks ? null : Outcome.Stopped;
 
             (_site, _order) = (null, null);
         }
@@ -56,21 +73,29 @@ sealed class Errand
         while (true)
         {
             _meant.Clear();
-            var changes = wardrobe.Changes(loadout, slot, cold, _skip, taken);
-            if (changes.Count == 0 || _changes >= MostChanges) return _skip == 0 ? Outcome.Done : Outcome.NoRoom;
+            var changes = wardrobe.Changes(loadout, slot, cold, _skip, _without, taken);
+            if (changes.Count == 0 || _changes >= MostChanges) return _skip == 0 && _without.Count == 0 ? Outcome.Done : Outcome.NoRoom;
 
             // One at a time: a change can move what the next one looks for.
-            if (changes.Find(c => c.Site is null || Reaches(world, slot, c.Site)) is { } here)
+            if (changes.Find(c => c.Site is null || c.Site == at || Reaches(world, slot, c.Site)) is { } here)
             {
                 _changes++;
-                if (!wardrobe.Change(cold, here)) _skip |= 1 << here.Slot;
+                if (here.Count > 0)
+                {
+                    if (!wardrobe.Fetch(cold, here)) _without.Add(here.Carried);
+                }
+                else if (!wardrobe.Change(cold, here))
+                {
+                    _skip |= 1 << here.Slot;
+                }
+
                 continue;
             }
 
             var from = world.Characters.Next[slot].Position;
             var next = changes.OrderBy(c => Vector3.DistanceSquared(c.Position, from)).ThenBy(c => c.Site, StringComparer.Ordinal).First();
             foreach (var change in changes)
-                if (change.Item is not null) _meant.Add(change.Item);
+                if (change is { Item: not null, Count: 0 }) _meant.Add(change.Item);
 
             return Walk(world, slot, cold, next) ? null : Outcome.Stopped;
         }
@@ -88,10 +113,7 @@ sealed class Errand
     /// </summary>
     public static bool Idle(World world, int slot, CharacterCold cold)
     {
-        const CharacterOrders keep = CharacterOrders.Hold | CharacterOrders.Sneak;
-        if (!Able(cold) || (cold.Orders & CharacterOrders.Jobs) == 0 || (cold.Orders & keep) != 0) return false;
-        if (cold.OrderQueue.Count > 0 || !cold.FollowOrder.IsNone || !cold.Carrying.IsNone) return false;
-        if (cold.InSomething == Meitou.Simulation.Locks.HeldState.Bed) return false;
+        if (!Free(cold)) return false;
 
         // One sitting down for want of work is idle too.
         var task = (CharacterTask)world.Characters.Next[slot].Task;
@@ -103,6 +125,27 @@ sealed class Errand
         return true;
     }
 
+    static bool Free(CharacterCold cold)
+    {
+        const CharacterOrders keep = CharacterOrders.Hold | CharacterOrders.Sneak;
+        if (!Able(cold) || (cold.Orders & CharacterOrders.Jobs) == 0 || (cold.Orders & keep) != 0) return false;
+
+        return cold.OrderQueue.Count == 0 && cold.FollowOrder.IsNone && cold.Carrying.IsNone && cold.InSomething != Meitou.Simulation.Locks.HeldState.Bed;
+    }
+
+    /// <summary>
+    /// Whether the character is at a job it can leave for a moment: at a machine or hauling, with no goods under way.
+    /// </summary>
+    public static bool CanLeaveWork(CharacterCold cold) =>
+        Free(cold) && cold is { HaulSite: null, HaulItem: null, Running: { Source: TaskSource.Job, Row: TaskType.OperateMachinery or TaskType.OperateStorage } };
+
+    bool AtGoal(World world, int slot)
+    {
+        var gap = world.Characters.Next[slot].Position - _goal;
+
+        return new Vector2(gap.X, gap.Z).Length() <= Near && Math.Abs(gap.Y) <= NearHeight;
+    }
+
     static bool Reaches(World world, int slot, string site) =>
         ContainerAccess.PlaceOf(world, site) is { } place && ContainerAccess.InReach(world, slot, site, world.Characters.Next[slot].Position, place);
 
@@ -111,7 +154,8 @@ sealed class Errand
         var from = world.Characters.Next[slot].Position;
         var goal = ContainerAccess.IsMachine(world, to.Site) ? world.SystemOf<ProductionSystem>()?.MachineGoal(world, to.Site!, from)
             : ContainerAccess.WalkSpot(world, to.Site, from);
-        world.GiveOrder(world.Characters.IdOf(slot), TaskType.MoveCusOrdered, point: goal ?? to.Position);
+        _goal = goal ?? to.Position;
+        world.GiveOrder(world.Characters.IdOf(slot), TaskType.MoveCusOrdered, point: _goal);
         (_site, _order) = (to.Site, cold.OrderQueue.Front);
 
         return _order is { Row: TaskType.MoveCusOrdered };

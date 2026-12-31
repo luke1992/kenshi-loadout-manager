@@ -254,7 +254,8 @@ sealed class PeoplePage(ModContext context)
         if (has.Busy) return (Text.Of("Changing gear"), canvas.Tokens.BrassLight);
         if (has.Wrong == 0) return (Text.Of("Equipped"), canvas.Tokens.Main);
 
-        string slots = string.Join(", ", Enumerable.Range(0, Slots.Count).Where(i => (has.Wrong & 1 << i) != 0).Select(i => Slots.Names[i]));
+        string slots = string.Join(", ", Enumerable.Range(0, Slots.Count).Where(i => (has.Wrong & 1 << i) != 0).Select(i => Slots.Names[i])
+            .Concat((has.Wrong & Supplies.Bit) != 0 ? [Text.Of("Carry")] : []));
 
         return (has.Last switch
         {

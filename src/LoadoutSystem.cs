@@ -12,12 +12,17 @@ namespace LoadoutManager;
 /// <summary>
 /// Keeps the players' loadouts and who has which, and sees the errands through. Changed in the serial phases only.
 /// </summary>
-sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveData, IStateHashed
+sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveData, IStateHashed, IDitchItemFilter
 {
     /// <summary>
     /// The version of the save data's layout.
     /// </summary>
-    const int SaveVersion = 1;
+    const int SaveVersion = 2;
+
+    /// <summary>
+    /// The layout before loadouts had things carried.
+    /// </summary>
+    const int WornOnlyVersion = 1;
 
     /// <summary>
     /// The most loadouts a faction has.
@@ -33,6 +38,11 @@ sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveDat
     /// Ticks between two looks of an idle character for something better: ten seconds of game time, and a hundred after a try that failed.
     /// </summary>
     const int TryEvery = 300, RetryAfter = 3000;
+
+    /// <summary>
+    /// The least ticks between two times a character leaves its work for what it carries: an hour of game time.
+    /// </summary>
+    const int WorkFor = 1800;
 
     /// <summary>
     /// A character's loadout, the errand it is on, how the last one ended, and from when it may look for something better by itself.
@@ -192,6 +202,12 @@ sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveDat
             case LoadoutChange.Forbid:
                 loadouts[at] = loadout.With(edit.Slot, rule.Remove(edit.Text));
                 break;
+            case LoadoutChange.Carry when edit.Text.Length > 0:
+                loadouts[at] = loadout.Carrying(edit.Text, edit.Value);
+                break;
+            case LoadoutChange.Leave:
+                loadouts[at] = loadout.Leaving(edit.Text);
+                break;
             case LoadoutChange.MinGrade or LoadoutChange.MaxGrade:
                 loadouts[at] = loadout.With(edit.Slot, rule.Grade(edit.Text, edit.Change == LoadoutChange.MaxGrade, Math.Clamp(edit.Value, -Allowed.Best, Allowed.Best)));
                 break;
@@ -216,7 +232,7 @@ sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveDat
             if (wearer.Errand is null && !turn || Resolve(world, id) is not var (slot, cold)) continue;
             if (LoadoutOf(world, cold, wearer) is not { } loadout || world.SystemOf<PopulationSystem>()?.Data is not { } data) continue;
 
-            if (wearer.Errand is null && !(loadout.Auto && Errand.Idle(world, slot, cold))) continue;
+            if (wearer.Errand is null && !Sets(world, slot, cold, wearer, loadout)) continue;
 
             wardrobe ??= new(world, data);
             var errand = wearer.Errand ??= new();
@@ -227,6 +243,31 @@ sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveDat
             _view = null;
         }
     }
+
+    /// <summary>
+    /// Whether a character sets out by itself: an idle one always, one at work when it runs low on what it carries.
+    /// </summary>
+    static bool Sets(World world, int slot, CharacterCold cold, Wearer wearer, Loadout loadout)
+    {
+        if (!loadout.Auto) return false;
+        if (Errand.Idle(world, slot, cold)) return true;
+        if (!Errand.CanLeaveWork(cold) || !Supplies.Low(loadout, cold)) return false;
+
+        wearer.NextTry = world.Tick + WorkFor;
+
+        return true;
+    }
+
+    /// <summary>
+    /// Whether the character has an item because its loadout has it carried. A pure read, also asked from the parallel phases.
+    /// </summary>
+    internal bool Carries(World world, CharacterCold cold, ItemInstance item) =>
+        _wearers.TryGetValue(cold.LastingId.Value, out var wearer) && LoadoutOf(world, cold, wearer) is { Carry.Count: > 0 } loadout
+            && Supplies.Keeps(loadout, cold, item);
+
+    /// <inheritdoc/>
+    public bool Keeps(World world, in DitchItemAsk ask) =>
+        world.Characters.TryResolveNext(ask.Character, out int slot) && world.Characters.Cold(slot) is { } cold && Carries(world, cold, ask.Item);
 
     bool MeantForAnother(Errand errand, ItemInstance item) =>
         _wearers.Values.Any(w => w.Errand is { } other && other != errand && other.Means(item));
@@ -300,6 +341,22 @@ sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveDat
     public IReadOnlyList<(int Id, string Name, IReadOnlyList<(int Slot, string SlotName, string Record, int Min, int Max)> Items)> SetsOf(int place) =>
         [.. (_loadouts.GetValueOrDefault(place) ?? []).Select(l => (l.Id, l.Name, ItemsOf(l)))];
 
+    /// <summary>
+    /// Whether an item the character carries is one its loadout has carried, or allows in a slot where it does not wear an allowed one, so it is still
+    /// to be put on.
+    /// Job Manager finds this method by its name and types to leave such an item with its character, so neither changes.
+    /// </summary>
+    public bool Wants(World world, CharacterCold cold, ItemInstance item)
+    {
+        if (!_wearers.TryGetValue(cold.LastingId.Value, out var wearer) || LoadoutOf(world, cold, wearer) is not { } loadout) return false;
+
+        if (Supplies.Keeps(loadout, cold, item)) return true;
+
+        int wrong = Wardrobe.Wrong(loadout, cold);
+
+        return Enumerable.Range(0, Slots.Count).Any(slot => (wrong & 1 << slot) != 0 && loadout.RuleOf(slot) is { Mode: SlotMode.Listed } rule && rule.Takes(item));
+    }
+
     static IReadOnlyList<(int, string, string, int, int)> ItemsOf(Loadout loadout) =>
         [.. Enumerable.Range(0, Slots.Count).Where(slot => loadout.RuleOf(slot).Mode == SlotMode.Listed)
             .SelectMany(slot => loadout.RuleOf(slot).Items.Select(i => (slot, Slots.Names[slot], i.Record, (int)i.Min, (int)i.Max)))];
@@ -336,12 +393,12 @@ sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveDat
     {
         using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
         int version = reader.ReadInt32();
-        if (version != SaveVersion) throw new InvalidDataException($"Loadout Manager save data of version {version}; this mod reads {SaveVersion}");
+        if (version is not (SaveVersion or WornOnlyVersion)) throw new InvalidDataException($"Loadout Manager save data of version {version}; this mod reads {SaveVersion}");
 
         _loadouts.Clear();
         _wearers.Clear();
         _view = null;
-        for (int left = reader.ReadInt32(); left > 0; left--) _loadouts[reader.ReadInt32()] = [.. Wire.ReadList(reader, Loadout.Read)];
+        for (int left = reader.ReadInt32(); left > 0; left--) _loadouts[reader.ReadInt32()] = [.. Wire.ReadList(reader, r => Loadout.Read(r, carries: version != WornOnlyVersion))];
 
         // An errand under way starts again from where the character stands.
         for (int left = reader.ReadInt32(); left > 0; left--)

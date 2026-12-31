@@ -154,6 +154,24 @@ public sealed record Loadout(int Id, string Name, IReadOnlyList<SlotRule> Rules)
     public Purpose For { get; init; }
 
     /// <summary>
+    /// What is carried in the pack, and how many of each.
+    /// </summary>
+    public IReadOnlyList<Carried> Carry { get; init; } = [];
+
+    /// <summary>
+    /// The loadout with <paramref name="by"/> more or fewer of an item, at least one; one not carried yet starts from none.
+    /// </summary>
+    public Loadout Carrying(string item, int by)
+    {
+        static int Within(long count) => (int)Math.Clamp(count, 1, Carried.MostUnits);
+        if (Carry.Any(c => c.Item == item)) return this with { Carry = [.. Carry.Select(c => c.Item == item ? c with { Count = Within((long)c.Count + by) } : c)] };
+
+        return Carry.Count >= Carried.Most ? this : this with { Carry = [.. Carry, new(item, Within(by))] };
+    }
+
+    public Loadout Leaving(string item) => this with { Carry = [.. Carry.Where(c => c.Item != item)] };
+
+    /// <summary>
     /// The rule a slot goes by: a loadout for bare hands has no weapon, whatever its lists say.
     /// </summary>
     public SlotRule RuleOf(int slot) => For == Purpose.Unarmed && Slots.IsWeapon(slot) ? SlotRule.None : Rules[slot];
@@ -184,9 +202,20 @@ public sealed record Loadout(int Id, string Name, IReadOnlyList<SlotRule> Rules)
         writer.Write((byte)For);
         writer.Write(Rules.Count);
         foreach (var rule in Rules) rule.Write(writer);
+        writer.Write(Carry.Count);
+        foreach (var carried in Carry)
+        {
+            writer.Write(carried.Item);
+            writer.Write(carried.Count);
+        }
     }
 
-    public static Loadout Read(BinaryReader reader)
+    public static Loadout Read(BinaryReader reader) => Read(reader, carries: true);
+
+    /// <summary>
+    /// Reads a loadout; one written before loadouts had things carried is without <paramref name="carries"/>.
+    /// </summary>
+    public static Loadout Read(BinaryReader reader, bool carries)
     {
         int id = reader.ReadInt32();
         string name = reader.ReadString();
@@ -195,8 +224,10 @@ public sealed record Loadout(int Id, string Name, IReadOnlyList<SlotRule> Rules)
         if (!Enum.IsDefined(purpose)) throw new InvalidDataException($"a purpose {purpose}");
 
         var rules = Wire.ReadList(reader, SlotRule.Read);
+        var carry = carries ? Wire.ReadList(reader, r => new Carried(r.ReadString(), r.ReadInt32())) : [];
 
-        return rules.Count == Slots.Count ? new(id, name, rules) { Auto = auto, For = purpose } : throw new InvalidDataException($"a loadout of {rules.Count} slots");
+        return rules.Count == Slots.Count ? new(id, name, rules) { Auto = auto, For = purpose, Carry = carry }
+            : throw new InvalidDataException($"a loadout of {rules.Count} slots");
     }
 
     public void Hash(ref StateHasher hasher)
@@ -213,6 +244,12 @@ public sealed record Loadout(int Id, string Name, IReadOnlyList<SlotRule> Rules)
                 foreach (char c in item.Record) hasher.Add((int)c);
                 hasher.Add(item.Min * 8 + item.Max);
             }
+        }
+
+        foreach (var carried in Carry)
+        {
+            foreach (char c in carried.Item) hasher.Add((int)c);
+            hasher.Add(carried.Count);
         }
     }
 }

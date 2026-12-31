@@ -16,6 +16,7 @@ public sealed class LoadoutManagerMod : IMod
         context.RegisterCommand("assign-loadout", new AssignLoadoutCodec(), (world, command) => world.Players.SeatOf(command) is not null);
         context.RegisterCommand("equip-loadout", new EquipLoadoutCodec(), (world, command) => world.Players.SeatOf(command) is not null);
         context.RegisterSnapshotExtra("loadouts", new LoadoutsViewCodec());
+        Supplies.Guard(context.Harmony);
         new LoadoutWindow(context).Register();
     }
 }

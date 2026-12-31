@@ -63,6 +63,16 @@ public enum LoadoutChange : byte
     /// The highest quality of a slot's item, by the value.
     /// </summary>
     MaxGrade,
+
+    /// <summary>
+    /// How many of an item, the text, are carried, by the value; one not carried yet is added.
+    /// </summary>
+    Carry,
+
+    /// <summary>
+    /// Takes an item, the text, off what is carried.
+    /// </summary>
+    Leave,
 }
 
 /// <summary>
@@ -112,7 +122,7 @@ public enum Outcome : byte
     Unable,
 
     /// <summary>
-    /// What it wears is locked on or has nowhere to go.
+    /// What it wears is locked on or has nowhere to go, or there is no room in the pack.
     /// </summary>
     NoRoom,
 }
@@ -123,7 +133,7 @@ public enum Outcome : byte
 public sealed record FactionView(int Faction, IReadOnlyList<Loadout> Loadouts);
 
 /// <summary>
-/// A character's loadout, whether it is fetching it now, the slots not as it says (a bit each), and how the last errand ended.
+/// A character's loadout, whether it is fetching it now, the slots not as it says (a bit each, and one for what is carried), and how the last errand ended.
 /// </summary>
 public sealed record AssignedView(CharacterId Character, int Loadout, bool Busy, int Wrong, Outcome Last);
 

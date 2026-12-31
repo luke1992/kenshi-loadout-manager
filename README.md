@@ -5,6 +5,8 @@ fetch the best of it from your storages.
 
 - **Loadouts** with a list of allowed items for each slot, each with a lowest and highest quality.
 - **Best for** protection, or for unarmed fighting (no weapons, gear that helps the fists).
+- **Carry**: items to keep in the pack and how many of each, such as food, medicine or bolts. They are fetched from your storages when idle, or at
+  work once half is gone, and are not put back.
 - **Characters** by squad, with their best weapon skill, what they wear in every slot and its quality, and what is still to change.
 - **Automatic**: idle characters look for missing or better gear by themselves. **Equip now** sends them at once.
 
