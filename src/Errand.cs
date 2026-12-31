@@ -120,7 +120,7 @@ sealed class Errand
     /// </summary>
     public static bool Idle(World world, int slot, CharacterCold cold)
     {
-        if (!Free(cold)) return false;
+        if (!Free(cold) || GoesToBed(world, slot, cold)) return false;
 
         // One sitting down for want of work is idle too.
         var task = (CharacterTask)world.Characters.Next[slot].Task;
@@ -131,6 +131,14 @@ sealed class Errand
 
         return true;
     }
+
+    /// <summary>
+    /// Whether the character is hurt and the game puts it to bed for want of work: that comes before its gear.
+    /// </summary>
+    static bool GoesToBed(World world, int slot, CharacterCold cold) =>
+        (SquadAiRules.For(world, cold) & SquadAi.Sleep) != 0
+        && ProductionSystem.WantsBed(world, world.SystemOf<Meitou.Simulation.Population.PopulationSystem>()?.Data, slot, cold)
+        && world.SystemOf<Meitou.Simulation.Locks.BedSystem>()?.FindFor(world, slot) is not null;
 
     static bool Free(CharacterCold cold)
     {
