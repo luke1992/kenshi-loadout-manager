@@ -216,14 +216,23 @@ sealed class PeoplePage(ModContext context)
     }
 
     /// <summary>
-    /// Draws what is worn in a slot: the item with a line in its quality's colour under it, on red where the loadout wants something else.
+    /// Draws what is worn in a slot: the item with a line in its quality's colour under it, on red where the loadout wants something else. A slot closed to the
+    /// character has no well, only a cross.
     /// </summary>
     void DrawSlot(KitCanvas canvas, PlayerInterface player, Line line, int slot, UiRect r, float s)
     {
         bool wrong = line.Has is { } has && (has.Wrong & 1 << slot) != 0;
+        var worn = line.Person?.Worn.FirstOrDefault(w => w.Slot == slot);
+        if (!wrong && worn is null && line.Person is { } person && (person.Closed & 1 << slot) != 0)
+        {
+            canvas.Renderer.Rect(r, UiTokens.Rgba(18, 15, 12, 0.2f), 3f * s, canvas.Tokens.PlateRimSoft, 1f);
+            canvas.DrawCenteredText("X", r, 18f * s, canvas.Tokens.GreyedBright);
+            if (canvas.Input.Hovers(r)) canvas.Input.SetTooltip(r, Text.Of("{1}: closed to this character by its race or limbs", Slots.Names[slot]));
+            return;
+        }
+
         canvas.Renderer.Rect(r, wrong ? UiTokens.Rgba(110, 38, 26, 0.75f) : UiTokens.Rgba(18, 15, 12, 0.75f), 3f * s, canvas.Tokens.PlateRimSoft, 1f);
 
-        var worn = line.Person?.Worn.FirstOrDefault(w => w.Slot == slot);
         if (worn is null || ItemOf(worn) is not { } item)
         {
             if (canvas.Input.Hovers(r)) canvas.Input.SetTooltip(r, wrong ? Text.Of("{1}: empty, to change", Slots.Names[slot]) : Text.Of("{1}: empty", Slots.Names[slot]));

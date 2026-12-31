@@ -7,7 +7,8 @@ fetch the best of it from your storages.
 - **Best for** protection, or for unarmed fighting (no weapons, gear that helps the fists).
 - **Carry**: items to keep in the pack and how many of each, such as food, medicine or bolts. They are fetched from your storages when idle, or at
   work once half is gone, and are not put back.
-- **Characters** by squad, with their best weapon skill, what they wear in every slot and its quality, and what is still to change.
+- **Characters** by squad, with their best weapon skill, what they wear in every slot and its quality, and what is still to change. A cross marks a slot
+  closed to the character by its race or limbs.
 - **Automatic**: idle characters look for missing or better gear by themselves. **Equip now** sends them at once.
 
 With [Job Manager](https://github.com/luke1992/kenshi-job-manager) installed too, your benches can make whole loadouts.

@@ -326,7 +326,7 @@ sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveDat
                 worn.Add(new((byte)slot, item.Record, item.Level, item.Quality, item.MaterialId, item.CompanyId, item.ColourId, (sbyte)ShopQuality.GradeOf(item.Type, item.Level)));
 
         return new(id, (byte)best, Level(best), Level(StatsEnumerated.MeleeAttack), Level(StatsEnumerated.MeleeDefence), Level(StatsEnumerated.Strength),
-            Level(StatsEnumerated.Toughness), worn);
+            Level(StatsEnumerated.Toughness), Wardrobe.Closed(cold), worn);
     }
 
     #endregion

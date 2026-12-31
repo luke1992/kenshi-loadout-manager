@@ -149,8 +149,9 @@ public sealed record WornView(byte Slot, string Record, int Level, float Quality
 
 /// <summary>
 /// What a character wears and how it fights: its best weapon skill, bare hands included, with its level, and the skills that go with any weapon.
+/// <paramref name="Closed"/> has a bit for each slot its race or its lost legs close to it.
 /// </summary>
-public sealed record PersonView(CharacterId Character, byte Skill, byte Level, byte Attack, byte Defence, byte Strength, byte Toughness, IReadOnlyList<WornView> Worn);
+public sealed record PersonView(CharacterId Character, byte Skill, byte Level, byte Attack, byte Defence, byte Strength, byte Toughness, int Closed, IReadOnlyList<WornView> Worn);
 
 /// <summary>
 /// <see cref="EditLoadout"/> between a player's game and a server.
@@ -249,6 +250,7 @@ sealed class LoadoutsViewCodec : ISnapshotExtraCodec<LoadoutsView>
     {
         Wire.Write(writer, person.Character);
         foreach (byte number in new[] { person.Skill, person.Level, person.Attack, person.Defence, person.Strength, person.Toughness }) writer.Write(number);
+        writer.Write(person.Closed);
         writer.Write(person.Worn.Count);
         foreach (var worn in person.Worn)
         {
@@ -264,7 +266,7 @@ sealed class LoadoutsViewCodec : ISnapshotExtraCodec<LoadoutsView>
     }
 
     static PersonView ReadPerson(BinaryReader reader) =>
-        new(Wire.ReadCharacter(reader), reader.ReadByte(), reader.ReadByte(), reader.ReadByte(), reader.ReadByte(), reader.ReadByte(), reader.ReadByte(),
+        new(Wire.ReadCharacter(reader), reader.ReadByte(), reader.ReadByte(), reader.ReadByte(), reader.ReadByte(), reader.ReadByte(), reader.ReadByte(), reader.ReadInt32(),
             Wire.ReadList(reader, r => new WornView(r.ReadByte(), r.ReadString(), r.ReadInt32(), r.ReadSingle(), r.ReadString(), r.ReadString(), r.ReadString(), r.ReadSByte())));
 }
 

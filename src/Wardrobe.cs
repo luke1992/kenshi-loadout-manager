@@ -31,7 +31,7 @@ sealed class Wardrobe(World world, PopulationData data)
     #region Finding
 
     /// <summary>
-    /// The slots of <paramref name="loadout"/> the character does not wear as it says, a bit each.
+    /// The slots of <paramref name="loadout"/> the character does not wear as it says, a bit each. One closed to it has nothing to change.
     /// </summary>
     public static int Wrong(Loadout loadout, CharacterCold cold)
     {
@@ -42,7 +42,7 @@ sealed class Wardrobe(World world, PopulationData data)
             var worn = Worn(cold, slot);
             bool right = rule.Mode switch
             {
-                SlotMode.Listed => worn.Any(rule.Takes),
+                SlotMode.Listed => worn.Any(rule.Takes) || Closed(cold, slot, rule),
                 SlotMode.Empty => worn.Count == 0,
                 _ => true,
             };
@@ -51,6 +51,22 @@ sealed class Wardrobe(World world, PopulationData data)
 
         return Supplies.Complete(loadout, cold) ? wrong : wrong | Supplies.Bit;
     }
+
+    /// <summary>
+    /// Whether the character's race or its lost legs close the slot to all that the rule allows.
+    /// </summary>
+    static bool Closed(CharacterCold cold, int slot, SlotRule rule)
+    {
+        string section = Slots.Sections[slot];
+
+        return InventoryCommands.SectionClosed(cold, section) && !rule.Items.Any(i => InventoryCommands.OpenedForItem(cold, section, i.Record));
+    }
+
+    /// <summary>
+    /// The slots the character's race or its lost legs close to it, a bit each.
+    /// </summary>
+    public static int Closed(CharacterCold cold) =>
+        Enumerable.Range(0, Slots.Count).Where(slot => InventoryCommands.SectionClosed(cold, Slots.Sections[slot])).Sum(slot => 1 << slot);
 
     static List<ItemInstance> Worn(CharacterCold cold, int slot) =>
         cold.Inventory?.Items.FindAll(i => i.Section == Slots.Sections[slot]) ?? [];
