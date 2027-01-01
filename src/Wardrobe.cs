@@ -1,4 +1,5 @@
 using System.Numerics;
+using ColonyWindow;
 using Meitou.Data.Gameplay.Construction;
 using Meitou.Simulation;
 using Meitou.Simulation.Bodies;
@@ -145,7 +146,7 @@ sealed class Wardrobe(World world, PopulationData data)
         world.StorageRank(cold, store.Site, StorageUse.Take, item.Record) != StoragePriority.Forbidden;
 
     /// <summary>
-    /// The faction's open storages in range, nearest first. One the player forbids taking from is left alone.
+    /// The faction's open storages in range, nearest first, of its own base alone when it has one. One the player forbids taking from is left alone.
     /// </summary>
     List<Machine> Stores(int who, CharacterCold cold)
     {
@@ -154,7 +155,7 @@ sealed class Wardrobe(World world, PopulationData data)
         return [.. world.Machines.All
             .Where(m => m is { Storage: not null, Closed: false } && m.TakePriority != StoragePriority.Forbidden
                 && world.Buildings.Find(m.Site) is { Complete: true } site && Owns(cold, site.Owner)
-                && Vector3.DistanceSquared(m.Position, from) < ProductionSystem.JobRangeSq)
+                && Vector3.DistanceSquared(m.Position, from) < ProductionSystem.JobRangeSq && Bases.Serves(world, cold, m.Site))
             .OrderBy(m => Vector3.DistanceSquared(m.Position, from)).ThenBy(m => m.Site, StringComparer.Ordinal)];
     }
 

@@ -11,8 +11,10 @@ fetch the best of it from your storages.
   closed to the character by its race or limbs.
 - **Work, war and travel**: a loadout for each, switched for a whole squad with one click.
 - **Automatic**: idle characters look for missing or better gear by themselves. **Equip now** sends them at once.
+- **Several bases**: choose one at the top of the window to see its characters alone.
 
-With [Job Manager](https://github.com/luke1992/kenshi-job-manager) installed too, your benches can make whole loadouts.
+With [Job Manager](https://github.com/luke1992/kenshi-job-manager) installed too, your benches can make whole loadouts, and characters with a base are
+equipped from the storages of that base alone.
 
 All my mods for the base share one window with a tab for each: open it with the **BASE** button at the bottom right,
 or with **Ctrl+L**. It needs the Meitou interface.

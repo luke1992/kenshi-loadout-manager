@@ -1,4 +1,5 @@
 using System.Numerics;
+using ColonyWindow;
 using Meitou.Data.Gameplay.Bodies;
 using Meitou.Data.Ui;
 using Meitou.Game;
@@ -98,7 +99,7 @@ sealed class PeoplePage(ModContext context)
     {
         var has = view?.Assigned.ToDictionary(a => a.Character) ?? [];
         var people = view?.People.ToDictionary(p => p.Character) ?? [];
-        var lines = snapshot.Characters.Where(c => c.Faction == player.Viewer.Faction && (!c.Animal || has.ContainsKey(c.Id)))
+        var lines = snapshot.Characters.Where(c => c.Faction == player.Viewer.Faction && (!c.Animal || has.ContainsKey(c.Id)) && Colony.Shows(snapshot, c.Id))
             .Select(c => new Line(c, people.GetValueOrDefault(c.Id), has.GetValueOrDefault(c.Id))).ToArray();
         var shown = lines.Where(l => (_stand is not { } stand || l.Stand == stand) && Matches(l, loadouts)).ToArray();
 

@@ -6,6 +6,7 @@ using Meitou.Game.Host.Input;
 using Meitou.Game.Ui.Hud;
 using Meitou.Game.Ui.Kit;
 using Meitou.Modding;
+using Meitou.Simulation;
 using Tab = (string Name, string Tooltip, System.Func<int> Alerts, System.Func<bool> Shown, System.Func<bool> IsOpen, System.Action Open, System.Action Close);
 
 namespace ColonyWindow;
@@ -26,6 +27,11 @@ sealed class Colony(ModContext context)
     /// The names under which the mods share the tabs by their order, the tab last shown, the window's place, and whether the button is there.
     /// </summary>
     const string TabsKey = "ColonyWindow.Tabs", LastKey = "ColonyWindow.Last", PlaceKey = "ColonyWindow.Place", ButtonKey = "ColonyWindow.Button";
+
+    /// <summary>
+    /// The names under which they share the base shown and when the window was last drawn.
+    /// </summary>
+    const string BaseKey = "ColonyWindow.Base", DrawnKey = "ColonyWindow.Drawn", LookedKey = "ColonyWindow.Looked";
 
     /// <summary>
     /// Keeps the ids of the tabs apart from the game's widgets.
@@ -158,9 +164,11 @@ sealed class Colony(ModContext context)
         if (PanelOf(panel) is { } drawn) AppDomain.CurrentDomain.SetData(PlaceKey, drawn.DragOffset);
 
         var shown = Tabs.Where(t => t.Value.Shown()).ToList();
-        if (shown.Count < 2) return r;
+        float s = canvas.Scale, pad = 10f * s, gap = 4f * s, height = 28f * s;
+        float chooser = DrawBases(canvas, new(r.X + r.Width - pad - 200f * s, r.Y + pad, 200f * s, height)) ? 208f * s : 0;
+        if (shown.Count < 2 && chooser == 0) return r;
 
-        float s = canvas.Scale, pad = 10f * s, gap = 4f * s, height = 28f * s, width = MathF.Min(150f * s, (r.Width - pad * 2 + gap) / shown.Count - gap);
+        float width = MathF.Min(150f * s, (r.Width - chooser - pad * 2 + gap) / shown.Count - gap);
         int? current = Current();
         for (int i = 0; i < shown.Count; i++)
         {
@@ -185,6 +193,72 @@ sealed class Colony(ModContext context)
     public void Close(string panel) => context.Interface.CloseWindow(panel);
 
     ModHudHost.ModPanel? PanelOf(string id) => s_host?._panels.Find(p => p.ModId == context.Manifest.Id && p.Id == id);
+
+    #endregion
+
+    #region The base shown
+
+    /// <summary>
+    /// The key of the base the pages show, "" for all bases.
+    /// </summary>
+    public static string Base => AppDomain.CurrentDomain.GetData(BaseKey) as string ?? "";
+
+    /// <summary>
+    /// Whether the pages show what is in the base of <paramref name="key"/>.
+    /// </summary>
+    public static bool Shows(string key) => Base is var shown && (shown.Length == 0 || shown == key);
+
+    /// <summary>
+    /// Whether the pages show a character: one of the base shown, or of no one base.
+    /// </summary>
+    public static bool Shows(WorldSnapshot snapshot, CharacterId who) =>
+        Base.Length == 0 || snapshot.Extra<BasesView>()?.Homes.GetValueOrDefault(who) is not { Length: > 0 } home || home == Base;
+
+    /// <summary>
+    /// The viewer's bases, the largest first.
+    /// </summary>
+    public static IReadOnlyList<BaseView> All(PlayerInterface player) => [.. player.Session.CurrentSnapshot.Extra<BasesView>()?.For(player.Viewer.Faction) ?? []];
+
+    /// <summary>
+    /// How far from a base the camera still looks at it, in world units: the 650 m the game lets a character go to work.
+    /// </summary>
+    const float Within = 6500;
+
+    /// <summary>
+    /// Draws the list to choose the base from, for a faction with several; false for none. The window opens on the base the camera looks at when
+    /// that is another than the last time, unless the player chose all.
+    /// </summary>
+    public bool DrawBases(KitCanvas canvas, UiRect r)
+    {
+        long now = Environment.TickCount64;
+        bool opened = AppDomain.CurrentDomain.GetData(DrawnKey) is not long last || now - last > 500;
+        AppDomain.CurrentDomain.SetData(DrawnKey, now);
+
+        var view = Player() is { } player ? player.Session.CurrentSnapshot.Extra<BasesView>() : null;
+        int faction = Player()?.Viewer.Faction ?? -1;
+        BaseView[] all = [.. view?.For(faction) ?? []];
+        if (all.Length < 2)
+        {
+            // While a game loads there are none yet, and the choice is no longer any good.
+            AppDomain.CurrentDomain.SetData(BaseKey, null);
+            return false;
+        }
+
+        bool chosen = AppDomain.CurrentDomain.GetData(BaseKey) is string;
+        if (!chosen || opened && Base.Length > 0)
+        {
+            string? near = view!.Near(faction, Player()!.Session.Camera.Current.Target, Within)?.Key;
+            if (!chosen || near is not null && near != AppDomain.CurrentDomain.GetData(LookedKey) as string) AppDomain.CurrentDomain.SetData(BaseKey, near ?? "");
+            if (near is not null) AppDomain.CurrentDomain.SetData(LookedKey, near);
+        }
+
+        int at = Array.FindIndex(all, b => b.Key == Base);
+        if (at < 0) AppDomain.CurrentDomain.SetData(BaseKey, "");
+        canvas.Dropdown(KitMotion.Id(Scope, "base"), r, ["All bases", .. all.Select(b => b.Name)], at + 1,
+            pick => AppDomain.CurrentDomain.SetData(BaseKey, pick == 0 ? "" : all[pick - 1].Key), fontSize: 12.5f,
+            tooltip: "The base all pages show. What is set for all bases holds in each of them");
+        return true;
+    }
 
     #endregion
 
