@@ -83,13 +83,19 @@ static class Bases
         /// What the Job Manager mod answers for a character's base; null without it. It is looked for once.
         /// </summary>
         public Func<World, CharacterCold, string>? Home;
+
+        /// <summary>
+        /// What that mod answers for the resources taken out of the lists, and its answer when the bases were last looked at; null without it.
+        /// </summary>
+        public Func<IReadOnlySet<string>>? Removed;
+        public IReadOnlySet<string>? Without;
         public bool Asked;
     }
 
     /// <summary>
-    /// The system of the Job Manager mod, in which the player gives characters a base, and its method that tells it.
+    /// The system of the Job Manager mod, in which the player gives characters a base and takes resources out of the lists, and its members that tell them.
     /// </summary>
-    const string JobsName = "JobManager.JobSystem", HomeName = "HomeOf";
+    const string JobsName = "JobManager.JobSystem", HomeName = "HomeOf", RemovedName = "RemovedSites";
 
     static readonly ConditionalWeakTable<World, Found> s_found = [];
 
@@ -107,6 +113,11 @@ static class Bases
     /// Whether two buildings are of the same base; one that is in none counts with any. Any thread.
     /// </summary>
     public static bool Same(World world, string a, string b) => KeyOf(world, a) is var at && (at.Length == 0 || KeyOf(world, b) is var other && (other.Length == 0 || other == at));
+
+    /// <summary>
+    /// Whether the player took a building, a resource of the land, out of the lists in the Job Manager mod. Any thread.
+    /// </summary>
+    public static bool IsRemoved(World world, string site) => s_found.TryGetValue(world, out var found) && found.Without?.Contains(site) == true;
 
     #region Characters
 
@@ -130,12 +141,21 @@ static class Bases
     static Func<World, CharacterCold, string>? Asks(World world)
     {
         var found = s_found.GetOrCreateValue(world);
-        if (found.Asked) return found.Home;
+        Ask(world, found);
+        return found.Home;
+    }
+
+    /// <summary>
+    /// Looks for the Job Manager mod, once.
+    /// </summary>
+    static void Ask(World world, Found found)
+    {
+        if (found.Asked) return;
 
         object? jobs = world._systems.Find(s => s.GetType().FullName == JobsName);
         found.Home = jobs?.GetType().GetMethod(HomeName, [typeof(World), typeof(CharacterCold)])?.CreateDelegate(typeof(Func<World, CharacterCold, string>), jobs) as Func<World, CharacterCold, string>;
+        found.Removed = jobs?.GetType().GetProperty(RemovedName)?.GetMethod?.CreateDelegate(typeof(Func<IReadOnlySet<string>>), jobs) as Func<IReadOnlySet<string>>;
         found.Asked = true;
-        return found.Home;
     }
 
     /// <summary>
@@ -157,15 +177,23 @@ static class Bases
     #endregion
 
     /// <summary>
+    /// Whether a resource was taken out of the lists or put back since the bases were last looked at.
+    /// </summary>
+    public static bool Stale(World world) => s_found.TryGetValue(world, out var found) && !ReferenceEquals(found.Removed?.Invoke(), found.Without);
+
+    /// <summary>
     /// Looks for the bases when something may have changed. Serial phases only.
     /// </summary>
     public static BasesView Look(World world)
     {
         var found = s_found.GetOrCreateValue(world);
         var all = world.Buildings;
-        if (found.Buildings == all.Revision && found.Towns == all.TownsRevision && world.Tick - found.Tick is >= 0 and < Every) return found.View;
+        Ask(world, found);
+        var without = found.Removed?.Invoke();
+        if (ReferenceEquals(without, found.Without) && found.Buildings == all.Revision && found.Towns == all.TownsRevision && world.Tick - found.Tick is >= 0 and < Every) return found.View;
 
         MarkOutposts(world);
+        found.Without = without;
         found.View = Find(world);
         (found.Tick, found.Buildings, found.Towns) = (world.Tick, all.Revision, all.TownsRevision);
         return found.View;
@@ -183,7 +211,7 @@ static class Bases
         var found = new Dictionary<(int Faction, string Key), (string Name, List<BuildSite> Sites, bool Used)>();
         foreach (var site in world.Buildings.All)
         {
-            if (!site.Complete || !world.Players.IsHuman(site.Owner)) continue;
+            if (!site.Complete || !world.Players.IsHuman(site.Owner) || IsRemoved(world, site.Id)) continue;
 
             var (key, name, outpost) = PlaceOf(world, data, site);
             var at = found.GetValueOrDefault((site.Owner, key));
@@ -350,5 +378,15 @@ sealed class BasesSystem : ISnapshotSource, IPausedCommandHandler
         _view = bases with { Homes = Bases.Homes(world) };
     }
 
-    public object? Publish(World world) => _view is { All.Count: > 0 } ? _view : null;
+    public object? Publish(World world)
+    {
+        // What a command took out or put back shows at once, also while the clock is stopped.
+        if (Bases.Stale(world) || _bases is not null && !ReferenceEquals(Bases.Of(world), _bases))
+        {
+            _bases = Bases.Look(world);
+            _view = _bases with { Homes = Bases.Homes(world) };
+        }
+
+        return _view is { All.Count: > 0 } ? _view : null;
+    }
 }

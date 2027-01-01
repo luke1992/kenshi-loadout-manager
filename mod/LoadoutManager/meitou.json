@@ -1,6 +1,6 @@
 {
   "id": "loadout.manager",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "apiVersion": 9,
   "assemblies": ["LoadoutManager.dll"],
   "entry": "LoadoutManager.LoadoutManagerMod"
