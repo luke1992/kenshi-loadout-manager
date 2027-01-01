@@ -88,10 +88,29 @@ public sealed record EditLoadout(int Loadout, LoadoutChange Change, int Slot = 0
 }
 
 /// <summary>
-/// Gives a character a loadout; 0 for none.
+/// What a character dresses for.
+/// </summary>
+public enum Situation : byte
+{
+    /// <summary>
+    /// The usual one; its loadout also serves a situation without its own.
+    /// </summary>
+    Work,
+    War,
+    Travel,
+}
+
+/// <summary>
+/// Gives a character a loadout for a situation; 0 for none.
 /// </summary>
 [method: SetsRequiredMembers]
-public sealed record AssignLoadout(CharacterId Character, int Loadout) : SimCommand, IPausedCommand;
+public sealed record AssignLoadout(CharacterId Character, int Loadout, Situation Situation = Situation.Work) : SimCommand, IPausedCommand;
+
+/// <summary>
+/// Puts a character in a situation; it goes to change if it has another loadout for it.
+/// </summary>
+[method: SetsRequiredMembers]
+public sealed record SwitchSituation(CharacterId Character, Situation Situation) : SimCommand, IPausedCommand;
 
 /// <summary>
 /// Sends a character to put on its loadout, or calls it off.
@@ -133,9 +152,10 @@ public enum Outcome : byte
 public sealed record FactionView(int Faction, IReadOnlyList<Loadout> Loadouts);
 
 /// <summary>
-/// A character's loadout, whether it is fetching it now, the slots not as it says (a bit each, and one for what is carried), and how the last errand ended.
+/// A character's loadout in force, 0 for none, whether it is fetching it now, the slots not as it says (a bit each, and one for what is carried), how the
+/// last errand ended, the situation it is in, and its loadout for each situation.
 /// </summary>
-public sealed record AssignedView(CharacterId Character, int Loadout, bool Busy, int Wrong, Outcome Last);
+public sealed record AssignedView(CharacterId Character, int Loadout, bool Busy, int Wrong, Outcome Last, Situation Now, IReadOnlyList<int> Loadouts);
 
 /// <summary>
 /// What the mod's window shows, published with each snapshot.
@@ -188,10 +208,27 @@ sealed class AssignLoadoutCodec : ICommandCodec<AssignLoadout>
     {
         Wire.Write(writer, command.Character);
         writer.Write(command.Loadout);
+        writer.Write((byte)command.Situation);
     }
 
     /// <inheritdoc/>
-    public AssignLoadout Read(BinaryReader reader, long tick) => new(Wire.ReadCharacter(reader), reader.ReadInt32()) { Tick = tick };
+    public AssignLoadout Read(BinaryReader reader, long tick) => new(Wire.ReadCharacter(reader), reader.ReadInt32(), (Situation)reader.ReadByte()) { Tick = tick };
+}
+
+/// <summary>
+/// <see cref="SwitchSituation"/> between a player's game and a server.
+/// </summary>
+sealed class SwitchSituationCodec : ICommandCodec<SwitchSituation>
+{
+    /// <inheritdoc/>
+    public void Write(BinaryWriter writer, SwitchSituation command)
+    {
+        Wire.Write(writer, command.Character);
+        writer.Write((byte)command.Situation);
+    }
+
+    /// <inheritdoc/>
+    public SwitchSituation Read(BinaryReader reader, long tick) => new(Wire.ReadCharacter(reader), (Situation)reader.ReadByte()) { Tick = tick };
 }
 
 /// <summary>
@@ -234,6 +271,8 @@ sealed class LoadoutsViewCodec : ISnapshotExtraCodec<LoadoutsView>
             writer.Write(assigned.Busy);
             writer.Write(assigned.Wrong);
             writer.Write((byte)assigned.Last);
+            writer.Write((byte)assigned.Now);
+            foreach (int loadout in assigned.Loadouts) writer.Write(loadout);
         }
 
         writer.Write(view.People.Count);
@@ -243,7 +282,8 @@ sealed class LoadoutsViewCodec : ISnapshotExtraCodec<LoadoutsView>
     /// <inheritdoc/>
     public LoadoutsView Read(BinaryReader reader) =>
         new(Wire.ReadList(reader, r => new FactionView(r.ReadInt32(), Wire.ReadList(r, Loadout.Read))),
-            Wire.ReadList(reader, r => new AssignedView(Wire.ReadCharacter(r), r.ReadInt32(), r.ReadBoolean(), r.ReadInt32(), (Outcome)r.ReadByte())),
+            Wire.ReadList(reader, r => new AssignedView(Wire.ReadCharacter(r), r.ReadInt32(), r.ReadBoolean(), r.ReadInt32(), (Outcome)r.ReadByte(), (Situation)r.ReadByte(),
+                [r.ReadInt32(), r.ReadInt32(), r.ReadInt32()])),
             Wire.ReadList(reader, ReadPerson));
 
     static void Write(BinaryWriter writer, PersonView person)

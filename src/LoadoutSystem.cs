@@ -17,12 +17,17 @@ sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveDat
     /// <summary>
     /// The version of the save data's layout.
     /// </summary>
-    const int SaveVersion = 2;
+    const int SaveVersion = 3;
 
     /// <summary>
     /// The layout before loadouts had things carried.
     /// </summary>
     const int WornOnlyVersion = 1;
+
+    /// <summary>
+    /// The layout before a character had a loadout for each situation.
+    /// </summary>
+    const int OneEachVersion = 2;
 
     /// <summary>
     /// The most loadouts a faction has.
@@ -45,14 +50,20 @@ sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveDat
     const int WorkFor = 1800;
 
     /// <summary>
-    /// A character's loadout, the errand it is on, how the last one ended, and from when it may look for something better by itself.
+    /// A character's loadouts by situation, 0 for none, the situation it is in, the errand it is on, how the last one ended, and from when it may look for something better by itself.
     /// </summary>
     sealed class Wearer
     {
-        public int Loadout;
+        public int[] Loadouts = new int[(int)Situation.Travel + 1];
+        public Situation Now;
         public Errand? Errand;
         public Outcome Last;
         public long NextTry;
+
+        /// <summary>
+        /// The loadout in force: that of the situation, or that for work where there is none.
+        /// </summary>
+        public int Loadout => Loadouts[(int)Now] is not 0 and var own ? own : Loadouts[(int)Situation.Work];
     }
 
     /// <summary>
@@ -93,7 +104,7 @@ sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveDat
     /// </summary>
     void Apply(World world, SimCommand command)
     {
-        if (command is not (EditLoadout or AssignLoadout or EquipLoadout)) return;
+        if (command is not (EditLoadout or AssignLoadout or EquipLoadout or SwitchSituation)) return;
 
         _view = null;
         if (world.Players.SeatOf(command) is not { } seat || RosterPlace(world, seat.Faction) is not (>= 0 and var place)) return;
@@ -105,7 +116,12 @@ sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveDat
             return;
         }
 
-        var character = command is AssignLoadout assign ? assign.Character : ((EquipLoadout)command).Character;
+        var character = command switch
+        {
+            AssignLoadout assign => assign.Character,
+            EquipLoadout equips => equips.Character,
+            _ => ((SwitchSituation)command).Character,
+        };
         if (Member(world, seat, character) is not { } cold) return;
         if (cold.LastingId.Value == 0 && !GiveId(world, character))
         {
@@ -116,8 +132,11 @@ sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveDat
         var wearer = _wearers.GetValueOrDefault(cold.LastingId.Value);
         if (command is AssignLoadout to)
         {
-            if (to.Loadout != 0 && loadouts.Exists(l => l.Id == to.Loadout)) _wearers[cold.LastingId.Value] = new() { Loadout = to.Loadout };
-            else _wearers.Remove(cold.LastingId.Value);
+            if (to.Situation <= Situation.Travel) Assign(cold.LastingId.Value, wearer, to.Situation, loadouts.Exists(l => l.Id == to.Loadout) ? to.Loadout : 0);
+        }
+        else if (command is SwitchSituation change)
+        {
+            if (wearer is not null && change.Situation <= Situation.Travel) Switch(wearer, change.Situation);
         }
         else if (command is EquipLoadout equip && wearer is not null)
         {
@@ -125,6 +144,32 @@ sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveDat
             wearer.Last = equip.Stop ? Outcome.Stopped : Outcome.None;
             if (equip.Stop) wearer.NextTry = world.Tick + RetryAfter;
         }
+    }
+
+    /// <summary>
+    /// Gives a character a loadout for a situation; one left without any is no longer looked after.
+    /// </summary>
+    void Assign(ulong id, Wearer? wearer, Situation situation, int loadout)
+    {
+        if (wearer is null && loadout == 0) return;
+
+        wearer ??= _wearers[id] = new();
+        int had = wearer.Loadout;
+        wearer.Loadouts[(int)situation] = loadout;
+        if (wearer.Loadout != had) (wearer.Errand, wearer.Last, wearer.NextTry) = (null, Outcome.None, 0);
+        if (wearer.Loadouts.All(l => l == 0)) _wearers.Remove(id);
+    }
+
+    /// <summary>
+    /// Puts a character in another situation, and sends it to change into the loadout for it.
+    /// </summary>
+    static void Switch(Wearer wearer, Situation situation)
+    {
+        int had = wearer.Loadout;
+        wearer.Now = situation;
+        if (wearer.Loadout == had && wearer.Errand is not null) return;
+
+        (wearer.Errand, wearer.Last, wearer.NextTry) = (wearer.Loadout == 0 ? null : new(), Outcome.None, 0);
     }
 
     static bool GiveId(World world, CharacterId character)
@@ -182,7 +227,9 @@ sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveDat
                 break;
             case LoadoutChange.Remove:
                 loadouts.RemoveAt(at);
-                foreach (var (id, _) in WearersOf(world, seat.Faction, loadout.Id)) _wearers.Remove(id);
+                foreach (var (id, wearer) in WearersOf(world, seat.Faction, loadout.Id))
+                    foreach (var situation in Enum.GetValues<Situation>())
+                        if (wearer.Loadouts[(int)situation] == loadout.Id) Assign(id, wearer, situation, 0);
                 break;
             case LoadoutChange.Rename when edit.Text.Trim().Length > 0:
                 loadouts[at] = loadout with { Name = Shortened(edit.Text) };
@@ -217,7 +264,7 @@ sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveDat
     static string Shortened(string name) => name.Length > Loadout.LongestName ? name[..Loadout.LongestName] : name;
 
     KeyValuePair<ulong, Wearer>[] WearersOf(World world, PlayerFaction faction, int loadout) =>
-        [.. _wearers.Where(w => w.Value.Loadout == loadout && Resolve(world, w.Key) is var (_, cold) && faction.Includes(cold))];
+        [.. _wearers.Where(w => w.Value.Loadouts.Contains(loadout) && Resolve(world, w.Key) is var (_, cold) && faction.Includes(cold))];
 
     #endregion
 
@@ -293,8 +340,9 @@ sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveDat
     {
         var assigned = new List<AssignedView>();
         foreach (var (id, wearer) in _wearers)
-            if (Resolve(world, id) is var (slot, cold) && LoadoutOf(world, cold, wearer) is { } loadout)
-                assigned.Add(new(world.Characters.IdOf(slot), wearer.Loadout, wearer.Errand is not null, Wardrobe.Wrong(loadout, cold), wearer.Last));
+            if (Resolve(world, id) is var (slot, cold))
+                assigned.Add(new(world.Characters.IdOf(slot), wearer.Loadout, wearer.Errand is not null,
+                    LoadoutOf(world, cold, wearer) is { } loadout ? Wardrobe.Wrong(loadout, cold) : 0, wearer.Last, wearer.Now, [.. wearer.Loadouts]));
 
         return new([.. _loadouts.Where(l => l.Key < world.Players.Factions.Count)
             .Select(l => new FactionView(world.Players.Factions[l.Key].Index, [.. l.Value]))], assigned, People(world));
@@ -382,7 +430,8 @@ sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveDat
         foreach (var (id, wearer) in _wearers)
         {
             writer.Write(id);
-            writer.Write(wearer.Loadout);
+            foreach (int loadout in wearer.Loadouts) writer.Write(loadout);
+            writer.Write((byte)wearer.Now);
             writer.Write(wearer.Errand is not null);
             writer.Write((byte)wearer.Last);
         }
@@ -393,7 +442,7 @@ sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveDat
     {
         using var reader = new BinaryReader(stream, Encoding.UTF8, leaveOpen: true);
         int version = reader.ReadInt32();
-        if (version is not (SaveVersion or WornOnlyVersion)) throw new InvalidDataException($"Loadout Manager save data of version {version}; this mod reads {SaveVersion}");
+        if (version is not (SaveVersion or OneEachVersion or WornOnlyVersion)) throw new InvalidDataException($"Loadout Manager save data of version {version}; this mod reads {SaveVersion}");
 
         _loadouts.Clear();
         _wearers.Clear();
@@ -402,7 +451,17 @@ sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveDat
 
         // An errand under way starts again from where the character stands.
         for (int left = reader.ReadInt32(); left > 0; left--)
-            _wearers[reader.ReadUInt64()] = new() { Loadout = reader.ReadInt32(), Errand = reader.ReadBoolean() ? new() : null, Last = (Outcome)reader.ReadByte() };
+            _wearers[reader.ReadUInt64()] = ReadWearer(reader, version);
+    }
+
+    static Wearer ReadWearer(BinaryReader reader, int version)
+    {
+        var wearer = new Wearer();
+        for (int i = 0; i < (version > OneEachVersion ? wearer.Loadouts.Length : 1); i++) wearer.Loadouts[i] = reader.ReadInt32();
+        if (version > OneEachVersion) wearer.Now = (Situation)Math.Min(reader.ReadByte(), (byte)Situation.Travel);
+        (wearer.Errand, wearer.Last) = (reader.ReadBoolean() ? new() : null, (Outcome)reader.ReadByte());
+
+        return wearer;
     }
 
     /// <inheritdoc/>
@@ -417,7 +476,8 @@ sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveDat
         foreach (var (id, wearer) in _wearers)
         {
             hasher.Add(id);
-            hasher.Add(wearer.Loadout);
+            foreach (int loadout in wearer.Loadouts) hasher.Add(loadout);
+            hasher.Add((int)wearer.Now);
             hasher.Add(wearer.Errand is null ? 0 : 1);
         }
     }

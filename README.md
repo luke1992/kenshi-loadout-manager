@@ -9,11 +9,13 @@ fetch the best of it from your storages.
   work once half is gone, and are not put back.
 - **Characters** by squad, with their best weapon skill, what they wear in every slot and its quality, and what is still to change. A cross marks a slot
   closed to the character by its race or limbs.
+- **Work, war and travel**: a loadout for each, switched for a whole squad with one click.
 - **Automatic**: idle characters look for missing or better gear by themselves. **Equip now** sends them at once.
 
 With [Job Manager](https://github.com/luke1992/kenshi-job-manager) installed too, your benches can make whole loadouts.
 
-Open it with **Ctrl+L** or the **GEAR** button. It needs the Meitou interface.
+All my mods for the base share one window with a tab for each: open it with the **BASE** button at the bottom right,
+or with **Ctrl+L**. It needs the Meitou interface.
 
 ## Install
 

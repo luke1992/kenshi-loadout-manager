@@ -1,5 +1,5 @@
 using System.Numerics;
-using HarmonyLib;
+using ColonyWindow;
 using Meitou.Data.Characters;
 using Meitou.Data.Fcs;
 using Meitou.Data.Ui;
@@ -44,10 +44,11 @@ sealed class LoadoutWindow(ModContext context)
     static readonly string[] Grades = ["Prototype", "Shoddy", "Standard", "High", "Specialist", "Masterwork"];
 
     /// <summary>
-    /// The game's canvas the panels are drawn on, taken as it draws them: the mods' own has no lists, text boxes or item pictures.
+    /// The place of the window's tab among those of all mods.
     /// </summary>
-    static KitCanvas? s_canvas;
+    const int Tab = 50;
 
+    readonly Colony _colony = new(context);
     readonly PeoplePage _people = new(context);
     PlayerInterface? _player;
     int _page;
@@ -81,49 +82,23 @@ sealed class LoadoutWindow(ModContext context)
     #region Opening
 
     /// <summary>
-    /// Registers the window and what opens it: Ctrl+L and a button in the command dock.
+    /// Registers the window's tab, and Ctrl+L that opens it.
     /// </summary>
     public void Register()
     {
-        var draw = AccessTools.Method(typeof(ModHudHost), nameof(ModHudHost.DrawOpenPanels))
-            ?? throw new MissingMethodException(nameof(ModHudHost), nameof(ModHudHost.DrawOpenPanels));
-        context.Harmony.Patch(draw, new HarmonyMethod(typeof(LoadoutWindow), nameof(TakeCanvas)));
-
-        context.MeitouUi.AddPanel(WindowId, new(Text.Of("LOADOUTS"), 1080, 660), (hud, _, r) => Draw(hud, r));
-        context.MeitouUi.AddFieldAction(WindowId, Text.Of("Gear"), _ => context.Interface.IsWindowOpen(WindowId), _ => Toggle(),
-            Text.Of("What each character wears"));
-        context.AddKeyAction("toggle", "Loadout Manager", _ => Toggle(), Binding.Of(Key.L).With(KeyModifiers.Ctrl));
-    }
-
-    static void TakeCanvas(KitCanvas canvas) => s_canvas = canvas;
-
-    void Toggle()
-    {
-        if (context.Interface.IsWindowOpen(WindowId)) context.Interface.CloseWindow(WindowId);
-        else context.Interface.OpenWindow(WindowId);
-    }
-
-    /// <summary>
-    /// The game's interface behind the mods' one.
-    /// </summary>
-    PlayerInterface? Player()
-    {
-        object? host = context.Interface._hub._host;
-        var field = host is null ? null : AccessTools.GetDeclaredFields(host.GetType()).Find(f => f.FieldType == typeof(PlayerInterface));
-
-        return field?.GetValue(host) as PlayerInterface;
+        _colony.Start();
+        _colony.AddPanel(WindowId, Draw);
+        _colony.AddTab(Tab, Text.Of("Loadouts"), Text.Of("What each character wears"), WindowId);
+        context.AddKeyAction("toggle", "Loadout Manager", _ => Colony.Toggle(Tab), Binding.Of(Key.L).With(KeyModifiers.Ctrl));
     }
 
     #endregion
 
     #region Pages
 
-    void Draw(MeitouHudContext hud, UiRect r)
+    void Draw(KitCanvas canvas, PlayerInterface player, MeitouHudContext hud, UiRect r)
     {
-        _player = Player();
-        if (s_canvas is not { } canvas || _player is null) return;
-
-        _hud = hud;
+        (_player, _hud) = (player, hud);
         float s = canvas.Scale, pad = 10f * s;
         var view = hud.Snapshot.Extra<LoadoutsView>();
         var loadouts = view?.Factions.FirstOrDefault(f => f.Faction == _player.Viewer.Faction)?.Loadouts ?? [];
