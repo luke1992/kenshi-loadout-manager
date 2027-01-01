@@ -11,8 +11,6 @@ public sealed class LoadoutManagerMod : IMod
     /// <inheritdoc/>
     public void Initialize(ModContext context)
     {
-        context.AddSystem("bases", _ => new ColonyWindow.BasesSystem(), SystemAnchor.End);
-        context.RegisterSnapshotExtra("bases", new ColonyWindow.BasesViewCodec());
         context.AddSystem("loadouts", _ => new LoadoutSystem(), SystemAnchor.End);
         context.RegisterCommand("edit-loadout", new EditLoadoutCodec(), (world, command) => world.Players.SeatOf(command) is not null);
         context.RegisterCommand("assign-loadout", new AssignLoadoutCodec(), (world, command) => world.Players.SeatOf(command) is not null);

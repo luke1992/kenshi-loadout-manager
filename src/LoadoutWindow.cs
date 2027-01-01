@@ -1,5 +1,4 @@
 using System.Numerics;
-using ColonyWindow;
 using Meitou.Data.Characters;
 using Meitou.Data.Fcs;
 using Meitou.Data.Ui;
@@ -86,7 +85,6 @@ sealed class LoadoutWindow(ModContext context)
     /// </summary>
     public void Register()
     {
-        _colony.Start();
         _colony.AddPanel(WindowId, Draw);
         _colony.AddTab(Tab, Text.Of("Loadouts"), Text.Of("What each character wears"), WindowId);
         context.AddKeyAction("toggle", "Loadout Manager", _ => Colony.Toggle(Tab), Binding.Of(Key.L).With(KeyModifiers.Ctrl));

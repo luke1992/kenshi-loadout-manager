@@ -12,7 +12,7 @@ namespace LoadoutManager;
 /// <summary>
 /// Keeps the players' loadouts and who has which, and sees the errands through. Changed in the serial phases only.
 /// </summary>
-sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveData, IStateHashed, IDitchItemFilter
+sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveData, IStateHashed, IDitchItemFilter, ILoadouts
 {
     /// <summary>
     /// The version of the save data's layout.
@@ -381,18 +381,16 @@ sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveDat
 
     #region For other mods
 
-    /// <summary>
-    /// The loadouts of the player faction at a place in the roster: each one's id and name, and for every item allowed in a slot the slot, its name,
-    /// the item's record and its lowest and highest quality. Job Manager finds this method by its name and types to offer the production of whole
-    /// sets, so neither changes.
-    /// </summary>
-    public IReadOnlyList<(int Id, string Name, IReadOnlyList<(int Slot, string SlotName, string Record, int Min, int Max)> Items)> SetsOf(int place) =>
-        [.. (_loadouts.GetValueOrDefault(place) ?? []).Select(l => (l.Id, l.Name, ItemsOf(l)))];
+    /// <inheritdoc/>
+    public IReadOnlyList<LoadoutSet> SetsOf(int place) => [.. (_loadouts.GetValueOrDefault(place) ?? []).Select(l => new LoadoutSet(l.Id, l.Name, SlotsOf(l)))];
+
+    /// <inheritdoc/>
+    public IEnumerable<(CharacterId Character, int Loadout, int Wrong)> Lacking(World world) =>
+        View(world).Assigned.Where(a => a.Wrong != 0).Select(a => (a.Character, a.Loadout, a.Wrong));
 
     /// <summary>
     /// Whether an item the character carries is one its loadout has carried, or allows in a slot where it does not wear an allowed one, so it is still
     /// to be put on.
-    /// Job Manager finds this method by its name and types to leave such an item with its character, so neither changes.
     /// </summary>
     public bool Wants(World world, CharacterCold cold, ItemInstance item)
     {
@@ -405,9 +403,9 @@ sealed class LoadoutSystem : IPausedCommandHandler, ISnapshotSource, IModSaveDat
         return Enumerable.Range(0, Slots.Count).Any(slot => (wrong & 1 << slot) != 0 && loadout.RuleOf(slot) is { Mode: SlotMode.Listed } rule && rule.Takes(item));
     }
 
-    static IReadOnlyList<(int, string, string, int, int)> ItemsOf(Loadout loadout) =>
-        [.. Enumerable.Range(0, Slots.Count).Where(slot => loadout.RuleOf(slot).Mode == SlotMode.Listed)
-            .SelectMany(slot => loadout.RuleOf(slot).Items.Select(i => (slot, Slots.Names[slot], i.Record, (int)i.Min, (int)i.Max)))];
+    static IReadOnlyList<LoadoutSlot> SlotsOf(Loadout loadout) =>
+        [.. Enumerable.Range(0, Slots.Count).Where(slot => loadout.RuleOf(slot) is { Mode: SlotMode.Listed, Items.Count: > 0 })
+            .Select(slot => new LoadoutSlot(slot, Slots.Names[slot], [.. loadout.RuleOf(slot).Items.Select(i => new LoadoutItem(i.Record, (int)i.Min, (int)i.Max))]))];
 
     #endregion
 

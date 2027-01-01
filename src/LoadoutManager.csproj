@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <Version>0.5.1</Version>
+    <Version>0.6.0</Version>
     <!-- Weapon numbers, storage reach and the window kit are internal to the game. -->
     <MeitouPublicized>true</MeitouPublicized>
     <!-- The folder that goes into Kenshi's mods folder. -->
@@ -17,6 +17,12 @@
   <ItemGroup>
     <!-- Reference assemblies of the MeitouClient release the mod is built for; none of them is shipped. -->
     <PackageReference Include="Meitou.References" Version="0.59.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The mod this one builds on: its repository beside this one, built first. Not shipped either. -->
+    <Reference Include="BaseCore" HintPath="$(MSBuildThisFileDirectory)..\..\Base Core\mod\BaseCore\BaseCore.dll" Private="false" />
+    <Using Include="BaseCore" />
   </ItemGroup>
 
   <Target Name="CopyToModFolder" AfterTargets="Build">
